@@ -392,6 +392,17 @@ impl Shell {
                     burst.check = Some(checked.clone());
                     burst.error = None;
                 }
+                Update::BurstCheckSaid {
+                    host,
+                    session,
+                    spec,
+                    said,
+                } if &target.host == host
+                    && &target.session == session
+                    && burst.requested.as_ref() == Some(spec) =>
+                {
+                    burst.error = Some(format!("The owner could not check the burst. {said}"));
+                }
                 Update::Failed { host, read, code }
                     if &target.host == host
                         && (matches!(read, Read::Profiles { session } if &target.session == session)
@@ -1201,6 +1212,12 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                 .color(p.muted),
         );
     }
+    // Why Start is off or the last one failed: between the scrolled form and Start, so never out of sight.
+    let mut problems: Vec<(String, String)> = burst
+        .failure
+        .iter()
+        .map(|failure| (target.key("burst-failure"), failure.clone()))
+        .collect();
     let mut skills = col().key(target.key("burst-skills")).gap(8.0);
     let mut skill_header = row()
         .key(target.key("burst-skill-header"))
@@ -1346,16 +1363,12 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
             ));
         }
         for (i, problem) in checked.problems.iter().enumerate() {
-            skills = skills.child(
-                text(problem.clone())
-                    .key(item_key("burst-plan-problem", target, &i.to_string()))
-                    .role("alert")
-                    .font(XS)
-                    .color(p.error_fg)
-                    .wrap(),
-            );
+            problems.push((
+                item_key("burst-plan-problem", target, &i.to_string()),
+                problem.clone(),
+            ));
         }
-    } else {
+    } else if burst.error.is_none() {
         skills = skills.child(
             text("Checking skills…")
                 .key(target.key("burst-skills-checking"))
@@ -1364,19 +1377,8 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
         );
     }
     panel = panel.child(skills);
-    for (purpose, problem) in [
-        ("burst-failure", &burst.failure),
-        ("burst-error", &burst.error),
-    ] {
-        let Some(problem) = problem else { continue };
-        panel = panel.child(
-            text(problem.to_owned())
-                .key(target.key(purpose))
-                .role("status")
-                .font(SM)
-                .color(p.muted)
-                .wrap(),
-        );
+    if let Some(problem) = &burst.error {
+        problems.push((target.key("burst-error"), problem.clone()));
     }
     if let Some(submission) = pending {
         let id = submission.id.clone();
@@ -1487,8 +1489,27 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
     // height inside the scroll viewport, so layout-size reads settle after a content change.
     let viewport = cx.window_size();
     let max_height = (viewport.1 - 32.0).max(0.0);
+    let notices = (!problems.is_empty()).then(|| {
+        col()
+            .key(target.key("burst-problems"))
+            // A long reason scrolls here, so it cannot push Start out of a short window.
+            .max_h(120.0)
+            .scroll(ScrollSpec::default())
+            .gap(8.0)
+            .px(24.0)
+            .py(12.0)
+            .children(problems.into_iter().map(|(key, problem)| {
+                text(problem)
+                    .key(key)
+                    .role("alert")
+                    .font(SM)
+                    .color(p.error_fg)
+                    .wrap()
+            }))
+    });
     let measured = ["burst-header", "burst-panel", "burst-footer"]
         .iter()
+        .chain(notices.as_ref().map(|_| &"burst-problems"))
         .map(|purpose| cx.layout_size(&target.key(purpose)).map(|size| size[1]))
         .collect::<Option<Vec<_>>>();
     let dialog_height = measured
@@ -1539,6 +1560,7 @@ pub(crate) fn view(s: &Shell, p: &Palette, cx: &Cx<Shell>) -> Option<El> {
                             .scroll(ScrollSpec::default())
                             .child(panel),
                     )
+                    .children(notices)
                     .child(super::view::footer(p,footer).key(target.key("burst-footer")))
                     .child(row().key(target.key("burst-dialog-close")).role("button").label("Close")
                         .description(format!("Close the Burst dialog for {} on host {} and retain its unsent draft.",target.session,target.host))

@@ -238,14 +238,19 @@ impl Submission {
     pub fn reason(&self) -> Option<String> {
         let evidence = self.evidence.as_ref()?;
         // An error is its text; an answer that settles nothing carries it as `message`.
-        let said = evidence.as_str().or(evidence["message"].as_str())?.trim();
-        let end = if said.ends_with(['.', '!', '?']) {
-            ""
-        } else {
-            "."
-        };
-        (!said.is_empty()).then(|| format!("{said}{end}"))
+        sentence(evidence.as_str().or(evidence["message"].as_str())?)
     }
+}
+
+/// An owner's words as one sentence, if it gave any.
+pub(super) fn sentence(said: &str) -> Option<String> {
+    let said = said.trim();
+    let end = if said.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    (!said.is_empty()).then(|| format!("{said}{end}"))
 }
 
 /// Why nothing was dispatched.

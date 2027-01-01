@@ -1,17 +1,23 @@
 //! `ChangesSurface.tsx` drawn to its classes, with source-backed paint for recorded patch rows.
 //! Every ID is the host, session and worker, plus the file's path.
 
-use rune::tok::{Family, TextStyle};
-use rune::{El, Icon, Span, TextEdit, Tx, col, icon, row, text, text_input};
+use std::rc::Rc;
 
-use super::patch_ink::LineInk;
+use rune::tok::{Family, TextStyle};
+use rune::{El, GrowthSpec, Icon, Key, Mods, Span, TextEdit, Tx, col, icon, row, text, text_input};
+
+use super::patch_ink::{LineInk, Patch, Row, Side, What};
 use super::{Changes, Diff, File, Hunk, Kind, Line, Source, Status, hunks, split_rows};
 use crate::Shell;
 use crate::model::{Target, item_key};
 use crate::theme::{self, Palette, XS};
 
 const XXS: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
-const CODE: TextStyle = TextStyle::new(11.0, 400.0).lh(17.0).family(Family::Mono);
+const LINE_H: f32 = 17.0;
+const SKIPPED_H: f32 = 28.0;
+const NUMBER_W: f32 = 36.0;
+const MARK_W: f32 = 14.0;
+pub(super) const CODE: TextStyle = TextStyle::new(11.0, 400.0).lh(LINE_H).family(Family::Mono);
 
 /// The tab's surface for the open worker.
 pub fn surface(s: &Shell, target: &Target, p: &Palette) -> El {
@@ -642,61 +648,25 @@ fn patch(s: &Shell, file: &File, target: &Target, p: &Palette) -> El {
             p,
         ));
     }
-    let hunks = hunks(&file.patch);
-    let ink = changes.ink.paint(s, file, &hunks, p.dark);
+    let patch = changes.ink.paint(s, file, p.dark);
     let base = item_key("diff-line", target, &file.path);
-    // Every line the engine sent is drawn: it bounds a file to 3,000 lines of whole hunks
-    // (`blockDiffPatch.ts`) and says `truncated` past that.
-    // shortcut: rows are not windowed; `virtualize` them if a full-size file drops frames.
+    // Every line the engine sent can be scrolled to: it bounds a file to 3,000 lines of whole
+    // hunks (`blockDiffPatch.ts`) and says `truncated` past that.
     if changes.split {
         // A malformed or partial status must never hide actual recorded source lines.
-        let old_side = file.status != Status::Added
-            || hunks
+        let has = |side: Side| {
+            patch.rows[side as usize]
                 .iter()
-                .any(|hunk| hunk.lines.iter().any(|line| line.old.is_some()));
-        let new_side = file.status != Status::Deleted
-            || hunks
-                .iter()
-                .any(|hunk| hunk.lines.iter().any(|line| line.new.is_some()));
-        let mut sides: [Vec<El>; 2] = Default::default();
-        for (at, hunk) in hunks.iter().enumerate() {
-            let rows = split_rows(&hunk.lines);
-            for ((side, present), column) in [("old", old_side), ("new", new_side)]
-                .into_iter()
-                .zip(&mut sides)
-            {
-                if !present {
-                    continue;
-                }
-                if hunk.skipped > 0 {
-                    column.push(skipped(hunk, p));
-                }
-                for (n, (old, new)) in rows.iter().enumerate() {
-                    let line = if side == "old" { *old } else { *new };
-                    let key = format!("{base}:{at}:{side}:{n}");
-                    column.push(match line {
-                        Some(line) => {
-                            let number = if side == "old" { line.old } else { line.new };
-                            code_line(
-                                key,
-                                line,
-                                number,
-                                ink[at].line(line, side == "old"),
-                                changes.wrap,
-                                p,
-                            )
-                        }
-                        None => row().h(17.0).fill(p.muted_surface).a11y_hidden(),
-                    });
-                }
-            }
-        }
-        let [old, new] = sides;
-        let columns = [("old", old_side, old), ("new", new_side, new)]
+                .any(|row| matches!(row.what, What::Line(_)))
+        };
+        let old_side = file.status != Status::Added || has(Side::Old);
+        let new_side = file.status != Status::Deleted || has(Side::New);
+        let columns = [(Side::Old, old_side), (Side::New, new_side)]
             .into_iter()
-            .filter(|(_, present, _)| *present)
-            .map(|(side, _, lines)| {
-                let content = column(side, &base, file).children(lines);
+            .filter(|(_, present)| *present)
+            .map(|(side, _)| {
+                let content = column(side, &base, file, &patch, changes.wrap, p);
+                let side = side.id();
                 if changes.wrap {
                     content.grow(1.0).w(0.0).min_w(0.0)
                 } else {
@@ -711,24 +681,7 @@ fn patch(s: &Shell, file: &File, target: &Target, p: &Palette) -> El {
             });
         body = body.child(row().w_full().children(columns));
     } else {
-        let mut lines = vec![];
-        for (at, hunk) in hunks.iter().enumerate() {
-            if hunk.skipped > 0 {
-                lines.push(skipped(hunk, p));
-            }
-            for (n, line) in hunk.lines.iter().enumerate() {
-                let key = format!("{base}:{at}:all:{n}");
-                lines.push(code_line(
-                    key,
-                    line,
-                    line.new.or(line.old),
-                    ink[at].line(line, line.kind == Kind::Deletion),
-                    changes.wrap,
-                    p,
-                ));
-            }
-        }
-        let lines = column("all", &base, file).children(lines);
+        let lines = column(Side::All, &base, file, &patch, changes.wrap, p);
         body = body.child(if changes.wrap {
             lines
         } else {
@@ -738,24 +691,153 @@ fn patch(s: &Shell, file: &File, target: &Target, p: &Palette) -> El {
     body
 }
 
-/// One diff column: Tab enters it, the arrows move by line.
-fn column(side: &str, base: &str, file: &File) -> El {
-    col()
-        .key(format!("{base}:column:{side}"))
+/// One diff column: Tab enters it, the arrows move by line. Only the rows near the viewport are
+/// built, so a frame costs the same however long the open files are.
+fn column(side: Side, base: &str, file: &File, patch: &Rc<Patch>, wrap: bool, p: &Palette) -> El {
+    let mut el = col()
+        .key(format!("{base}:column:{}", side.id()))
         .role("group")
         .label(match side {
-            "old" => format!("Old lines of {}", file.path),
-            "new" => format!("New lines of {}", file.path),
-            _ => format!("Lines of {}", file.path),
+            Side::Old => format!("Old lines of {}", file.path),
+            Side::New => format!("New lines of {}", file.path),
+            Side::All => format!("Lines of {}", file.path),
         })
         .focus_group()
-        .selection_group(true)
+        .selection_group(true);
+    if !wrap {
+        // The sideways scroll range covers the widest line before its row is built.
+        el = el.min_w(NUMBER_W + MARK_W + patch.widths[side as usize]);
+    }
+    let (keyed, sized, built) = (Rc::clone(patch), Rc::clone(patch), Rc::clone(patch));
+    let (base, p) = (Rc::<str>::from(base), p.clone());
+    let (key_base, step_base, stepped) = (Rc::clone(&base), Rc::clone(&base), Rc::clone(patch));
+    let line = |row: &&Row| matches!(row.what, What::Line(_));
+    // Rows out of reach are not built, so the column takes focus for one that scrolls away
+    // (see `code_line`) and the arrows go on from that line.
+    el.focusable(true)
+        .tab_index(-1)
+        .on_key_preview(move |s: &mut Shell, event, tx| {
+            let down = event.key == Key::Down;
+            if !(down || event.key == Key::Up) || event.mods != Mods::default() {
+                return false;
+            }
+            let Some(focused) = tx.focused() else {
+                return false;
+            };
+            let holds = focused.contains(":column:");
+            let from = if holds {
+                s.changes.parked.as_deref()
+            } else {
+                Some(focused)
+            };
+            let rows = &stepped.rows[side as usize];
+            let key = |row: &Row| row_key(&step_base, side, row);
+            let Some(at) = rows
+                .iter()
+                .position(|row| from == Some(key(row).as_str()) && line(&row))
+            else {
+                return false;
+            };
+            let beside = if down {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            };
+            // Rune's own step gives up after 64 rows without a line, so only a line beside is its.
+            if !holds
+                && beside
+                    .and_then(|i| rows.get(i))
+                    .is_none_or(|row| line(&row))
+            {
+                return false;
+            }
+            let next = if down {
+                rows[at + 1..].iter().find(line)
+            } else {
+                rows[..at].iter().rfind(line)
+            };
+            reveal(key(next.unwrap_or(&rows[at])), tx);
+            true
+        })
+        .growth(GrowthSpec::default())
+        .instant_changes()
+        .virtual_rows(
+            patch.rows[side as usize].len(),
+            LINE_H,
+            move |_: &Shell, i| row_key(&key_base, side, &keyed.rows[side as usize][i]).into(),
+            move |_: &Shell, i| built_row(&built, side, i, &base, wrap, &p),
+        )
+        .virtual_rows_version(patch.id)
+        .virtual_overscan(0.6, 0.3)
+        .virtual_row_estimates(
+            move |_: &Shell, i| match sized.rows[side as usize][i].what {
+                What::Skipped => SKIPPED_H,
+                _ => LINE_H,
+            },
+        )
+        .virtual_row_estimates_version(patch.id)
+}
+
+/// Focuses a line that may have no row until it is scrolled to.
+fn reveal(key: String, tx: &mut Tx) {
+    tx.scroll_into_view(key.clone());
+    tx.focus_when_shown(key, true);
+}
+
+fn row_key(base: &str, side: Side, row: &Row) -> String {
+    let (at, side) = (row.hunk, side.id());
+    match row.what {
+        What::Skipped => format!("{base}:{at}:{side}:skipped"),
+        _ => format!("{base}:{at}:{side}:{}", row.n),
+    }
+}
+
+fn built_row(patch: &Patch, side: Side, i: usize, base: &str, wrap: bool, p: &Palette) -> El {
+    let shown = &patch.rows[side as usize][i];
+    let hunk = &patch.hunks[shown.hunk];
+    match shown.what {
+        What::Skipped => skipped(hunk, p),
+        What::Blank => row().h(LINE_H).fill(p.muted_surface).a11y_hidden(),
+        What::Line(n) => {
+            let line = &hunk.lines[n];
+            let (number, old) = match side {
+                Side::All => (line.new.or(line.old), line.kind == Kind::Deletion),
+                Side::Old => (line.old, true),
+                Side::New => (line.new, false),
+            };
+            let paint = patch.ink[shown.hunk].line(line, old);
+            let key = row_key(base, side, shown);
+            let column = format!("{base}:column:{}", side.id());
+            code_line(key.clone(), line, number, paint, wrap, p).on_focus_change(
+                move |s: &mut Shell, focused, tx| {
+                    if focused {
+                        s.changes.parked = None;
+                        return;
+                    }
+                    if tx.focused().is_some_and(|k| k.starts_with("diff-line:")) {
+                        return;
+                    }
+                    let (key, column) = (key.clone(), column.clone());
+                    // The second read is a frame later. A row still drawn then did not scroll
+                    // away: the person moved focus.
+                    tx.read_presented(key.clone(), move |_: &mut Shell, _, tx| {
+                        tx.read_presented(key.clone(), move |s: &mut Shell, drawn, tx| {
+                            if drawn.is_none() {
+                                s.changes.parked = Some(key);
+                                tx.focus(column, false);
+                            }
+                        });
+                    });
+                },
+            )
+        }
+    }
 }
 
 fn skipped(hunk: &Hunk, p: &Palette) -> El {
     let n = hunk.skipped;
     row()
-        .h(28.0)
+        .h(SKIPPED_H)
         .px(12.0)
         .center_y()
         .fill(p.muted_surface)
@@ -820,16 +902,21 @@ fn code_line(
         .description("Arrow keys move by line. Page Up and Page Down move by hunk.")
         .focusable(true)
         .focus_ring(1.0, -1.0, p.ring)
-        .min_h(17.0)
+        .min_h(LINE_H)
         .child(
             row()
-                .w(36.0)
+                .w(NUMBER_W)
                 .shrink_by(0.0)
                 .pr(6.0)
                 .justify_end()
                 .child(text(number).font(CODE).color(tone.unwrap_or(p.muted))),
         )
-        .child(text(mark).font(CODE).color(tone.unwrap_or(p.muted)).w(14.0))
+        .child(
+            text(mark)
+                .font(CODE)
+                .color(tone.unwrap_or(p.muted))
+                .w(MARK_W),
+        )
         .child(code);
     if let Some(tone) = tone {
         el = el.fill(tone.alpha(0.15));
@@ -838,8 +925,13 @@ fn code_line(
 }
 
 /// `patchNavigation`: Page Up and Page Down move to the hunk before or after the focused line.
-pub fn page_hunk(down: bool, tx: &mut Tx) -> bool {
-    let Some(focused) = tx.focused().filter(|k| k.starts_with("diff-line:")) else {
+pub fn page_hunk(s: &Shell, down: bool, tx: &mut Tx) -> bool {
+    let line = |k: &&str| k.starts_with("diff-line:");
+    let focused = match tx.focused().filter(line) {
+        Some(column) if column.contains(":column:") => s.changes.parked.as_deref(),
+        focused => focused,
+    };
+    let Some(focused) = focused else {
         return false;
     };
     let mut parts = focused.rsplitn(4, ':');
@@ -851,15 +943,29 @@ pub fn page_hunk(down: bool, tx: &mut Tx) -> bool {
     let Ok(hunk) = hunk.parse::<usize>() else {
         return false;
     };
-    let next = if down {
-        hunk + 1
-    } else {
-        match hunk.checked_sub(1) {
-            Some(n) => n,
-            None => return true,
-        }
+    let file = s.changes.target.as_ref().and_then(|target| {
+        let mut files = s.changes.diff.iter().flat_map(|diff| &diff.files);
+        files.find(|file| item_key("diff-line", target, &file.path) == base)
+    });
+    let hunks = file.map_or(vec![], |file| hunks(&file.patch));
+    // A hunk's first line on this side: its top rows may be blank here, or all of them.
+    let line = |at: usize| {
+        let mut rows = split_rows(&hunks[at].lines).into_iter();
+        let n = match side {
+            "old" => rows.position(|(old, _)| old.is_some())?,
+            "new" => rows.position(|(_, new)| new.is_some())?,
+            _ => 0,
+        };
+        Some(format!("{base}:{at}:{side}:{n}"))
     };
-    let key = format!("{base}:{next}:{side}:0");
-    tx.focus(key, true);
+    // Only a line that exists: a step past the last would take focus when a later diff adds one.
+    let next = if down {
+        (hunk + 1..hunks.len()).find_map(line)
+    } else {
+        (0..hunk.min(hunks.len())).rev().find_map(line)
+    };
+    if let Some(key) = next {
+        reveal(key, tx);
+    }
     true
 }

@@ -446,8 +446,10 @@ export async function makeEffortCheckout(
   if (git("show-ref", "-q", "--verify", "refs/heads/" + slug).status === 0)
     throw Error("a branch " + slug + " exists in " + main + ": name the effort differently, or start it in place with --in-place");
   const commit = rev.stdout.trim();
-  const made = await withGitWorktreeAdd(main, () => git("worktree", "add", "-q", "-b", slug, path, commit), a.provisioning?.signal);
-  if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
+  await withGitWorktreeAdd(main, { branch: slug, commit, path }, () => {
+    const made = git("worktree", "add", "-q", "-b", slug, path, commit);
+    if (made.status !== 0) throw Error("git worktree add: " + (made.stderr || "").trim().slice(0, 500));
+  }, a.provisioning?.signal);
   // The project's bootstrap (ignored files such as .env, then its setup command), as a burst's new worktree gets.
   const { boot } = await bootstrapNewWorktree(main, topLevel(checkout) || main, path, slug, commit, bootstrap(main));
   return { path: realpathSync(path), branch: slug, base, base_commit: commit, parent_checkout: checkout, main, ...(boot ? { bootstrap: boot } : {}) };

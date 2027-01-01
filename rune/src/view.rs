@@ -3755,7 +3755,9 @@ fn deliveries(s: &Shell, target: &Target, worker: &Worker, mut lane: El, p: &Pal
                 )
             };
             let what = if sent.is_some() {
-                format!("{about} Its text returns to the composer if that is empty. Sends nothing.")
+                format!(
+                    "{about} Its text returns to the composer, ahead of any newer draft. Sends nothing."
+                )
             } else {
                 format!("{about} Sends nothing.")
             };

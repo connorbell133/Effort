@@ -3023,19 +3023,22 @@ for line in sys.stdin:
         if "failed-burst-alone" in log:
             with open(log + ".checks", "a") as out:
                 out.write("check\n")
+        if "unchecked-burst" in log:
+            say({"version": 1, "id": request["id"], "code": "operation_failed", "error": "Choose a Repo or Directory for this burst. The orchestrator has no usable directory."})
+            continue
         advanced = "advanced" in log
         skills = [{"name":"base-skill","path":"/fixture/base","source":"/fixture/base","scope":"repo","delivery":None,"others":[],"available":False,"reason":"Fixture unavailable"}] if advanced else []
         if "/fixture/extra" in params.get("skills", []):
             skills += [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native","seen":"/fixture/extra","others":[],"available":True,"reason":""}]
         offers = [{"name":"extra-skill","path":"/fixture/extra","source":"/fixture/extra","scope":"repo","delivery":"native"}] if advanced else []
-        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": skills, "unavailable": ["base-skill"] if advanced else [], "discoverable": offers, "layout": {"policy": "ask" if advanced else "automatic", "checkout": params.get("dir", params.get("repo", "/fixture/checkout")), "role": "writer", "refused": None}})
+        answer({"agent": "codex", "kind": "codex", "model": None, "model_source": "default", "skills": skills, "unavailable": ["base-skill"] if advanced else [], "discoverable": offers, "layout": {"policy": "ask" if advanced else "automatic", "checkout": params.get("dir", params.get("repo", "/fixture/checkout")), "role": "writer", "refused": "A branch named work already exists." if "refused-burst" in log else None}, "pr_without_remote": "refused-burst" in log or "failed-burst" in log})
     elif op == "burst.create":
         with open(log, "a") as out:
             out.write(json.dumps(params, sort_keys=True) + "\n")
         if "typed-queue" in log and params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"],"name":params["name"],"queueId":"fixture-queue-1","after":"owner-resolved-a","afterName":"Resolved Worker A"})
         elif "failed-burst" in log:
-            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal"})
+            answer({"phase":"failed","requestId":params["requestId"],"effort":params["effort"],"message":"Fixture refusal" + " and its reason" * (400 if "failed-burst-long" in log else 0)})
         elif params.get("after"):
             answer({"phase":"queued","requestId":params["requestId"],"effort":params["effort"]})
         else:
@@ -3884,6 +3887,7 @@ fn the_dashboard_shows_owners_and_binds_archive_to_its_preview() {
 mod approvals;
 mod attachments;
 mod burst_outcomes;
+mod changes_rows;
 mod closing;
 mod control_operability;
 mod conversation;
@@ -4128,11 +4132,17 @@ fn an_open_file_shows_every_line_the_engine_sent() {
         s.changes.open = ["whole", "cut"].map(String::from).into();
     });
     rt.frame(0.0);
-    let nodes = tree(&rt);
     for path in ["whole", "cut"] {
+        // Rows are built near the viewport, so the last one is scrolled to first.
         let last = format!("{}:0:all:2998", model::item_key("diff-line", &target, path));
-        assert!(node(&nodes, &last).is_some(), "{path} stops before its end");
+        rt.update(|_, tx| tx.scroll_key_to(last.clone(), 0.0));
+        rt.frame(0.0);
+        assert!(
+            node(&tree(&rt), &last).is_some(),
+            "{path} stops before its end"
+        );
     }
+    let nodes = tree(&rt);
     let note = |path| node(&nodes, &model::item_key("changes-truncated", &target, path));
     assert!(note("cut").is_some() && note("whole").is_none());
 }

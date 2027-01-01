@@ -429,8 +429,8 @@ impl Shell {
     }
 
     /// The operator checked the worker after a send that failed: forget it, and give its text
-    /// back to that worker's empty composer unless the conversation shows it arrived. Sends
-    /// nothing.
+    /// back to that worker's composer, ahead of a newer draft, unless the conversation shows it
+    /// arrived. Sends nothing.
     pub fn dismiss_delivery(&mut self, id: &str) {
         if self.dismiss_blocked(id).is_some() {
             return;
@@ -444,14 +444,28 @@ impl Shell {
         };
         let arrived = self.operator.recorded(&live.transcript_pages, |_| false)[at].is_some();
         let sent = self.operator.sent.remove(at);
-        if !arrived {
-            give_back(
+        if arrived
+            || give_back(
                 &mut self.drafts,
                 &self.attachments,
                 &sent.target,
                 &sent.text,
-            );
+            )
+        {
+            return;
         }
+        let draft = self.drafts.entry(sent.target).or_default();
+        // The same words typed again, to send once this notice is gone, are not doubled.
+        if draft.text.trim() == sent.text {
+            return;
+        }
+        // Only files may be attached, with nothing typed.
+        let gap = if draft.text.is_empty() { "" } else { "\n\n" };
+        let ahead = sent.text + gap;
+        let caret = ahead.len() + draft.focus;
+        draft.set_caret(0);
+        draft.insert(&ahead);
+        draft.set_caret(caret);
     }
 
     /// Tells the engine what is now selected, so it reads that and retires earlier reads.
@@ -1222,6 +1236,7 @@ impl Live {
                 | Update::RetireBatchBoard { .. }
                 | Update::BurstProfiles { .. }
                 | Update::BurstChecked { .. }
+                | Update::BurstCheckSaid { .. }
                 | Update::Diff { .. }
                 | Update::Config { .. }
                 | Update::ConfigChanged { .. }

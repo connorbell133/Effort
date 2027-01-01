@@ -51,7 +51,9 @@ The local Unix socket and the `rex-effort serve --connect` relay exchange UTF-8 
 4. For a versioned request check version first, then envelope shape
    (`invalid_request`), operation membership (`unsupported_operation`),
    then parameters (`invalid_request`). Execution failures use
-   `operation_failed`. A command refused before it started because the
+   `operation_failed`. A verdict that the owner refuses before recording
+   anything, such as one on a changed checkout, uses `invalid_request` with
+   the reason; treat `operation_failed` on a verdict as unconfirmed. A command refused before it started because the
    engine had no free slot for it uses `busy`; it is safe to send again.
    Treat diagnostic text as opaque.
 

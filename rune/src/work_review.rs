@@ -101,8 +101,10 @@ enum Stage<'a> {
     RexUnconfirmed(Option<&'a Submission>),
     /// This window's verdict got no usable answer.
     Unconfirmed(&'a Submission),
+    /// With this window's verdict when its own answer was lost.
     Recorded {
         accepted: bool,
+        open: Option<&'a Submission>,
     },
     /// The owner recorded this rejection and knows it was never sent.
     Retry(&'a str),
@@ -170,12 +172,19 @@ fn stage<'a>(s: &'a Shell, report: &Report, work: &'a Work) -> Stage<'a> {
     match open {
         Some(e) if matches!(e.state, State::Sending) => return Stage::Recording,
         _ if matches!(delivery, Some("unknown" | "sending")) => return Stage::RexUnconfirmed(open),
+        _ if delivery == Some("sent") => {
+            return Stage::Recorded {
+                accepted: false,
+                open,
+            };
+        }
         Some(e) => return Stage::Unconfirmed(e),
         None => {}
     }
     match entry {
         Some(e) if matches!(e.state, State::Settled(_)) => Stage::Recorded {
             accepted: e.op == ACCEPT,
+            open: None,
         },
         _ => match rejection {
             Some(r) if delivery == Some("not_sent") => Stage::Retry(&r.text),
@@ -392,13 +401,17 @@ pub fn actions(
             );
         }
         Stage::Unconfirmed(entry) => return Some(unconfirmed(entry, name, place, p)),
-        Stage::Recorded { accepted } => {
+        Stage::Recorded { accepted, open } => {
             let line = if accepted {
                 "Work accepted"
             } else {
                 "Rejection sent"
             };
-            return Some(notice(status, line.into(), false, p));
+            return Some(
+                col()
+                    .child(notice(status, line.into(), false, p))
+                    .children(open.map(|e| lane().child(dismiss(e, name, place, p)))),
+            );
         }
         Stage::Retry(text) => Some(text),
         Stage::Open => None,
@@ -561,7 +574,11 @@ pub fn actions(
             .rev()
             .find(|e| about(e, worker, &report.done) && e.params["expectedRound"] == report.round)
             .and_then(|e| match &e.state {
-                State::Refused(code) => Some(format!("Not sent ({code}). Nothing was recorded.")),
+                // The owner's words are kept in memory only, so a restart leaves the code.
+                State::Refused(code) => Some(match e.reason() {
+                    Some(why) => format!("Could not record verdict. {why}"),
+                    None => format!("Not sent ({code}). Nothing was recorded."),
+                }),
                 _ => None,
             })
     });

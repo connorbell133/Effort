@@ -292,7 +292,8 @@ thread, above) is not typed into: a send is a `turn/start` on its recorded threa
 TUI shows it as if typed. A slash command is still typed (it is the TUI's). The bridge's `models` says which way a block
 goes (`channel`: `send` `"server"` or `"typed"`, `steer`, `approvals`, `live`; the UI reads these, never the kind), and the composer's placeholder says "to
 its thread, not typed" when it is the server. The daemon not there, the thread not loaded in it (a block started the old
-way, its TUI gone) or a request refused: typed, as before. A send that got no answer in time fails with an error
+way, its TUI gone) or a request refused: typed, as before. Since a refused request is typed, unsent text at the block's
+prompt refuses the send before the server is asked to take it. A send that got no answer in time fails with an error
 instead, so it is never typed a second time. Only a thread recorded for a block of one of your efforts is ever asked.
 Such a block also gets, above the composer, its approval questions as cards (a command to run, or a file change, from a
 burst in an approval mode: a harness whose `thread` has `approvalPolicy: untrusted` or `on-request`; the starter's

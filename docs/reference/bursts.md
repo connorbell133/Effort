@@ -33,7 +33,8 @@ Reset removes a field from the selected scope and restores its inherited value. 
 
 While it starts, `burst` answers the harness's known startup dialogs (`dialogs`) and fails, removing a worktree it
 made, if the agent exits within a few seconds; it prints the last lines the agent's screen showed and the command to
-run by hand. Both Claude harnesses choose "Yes, I trust this folder" in Claude's folder-trust picker, and Codex
+run by hand. When git itself cannot make the worktree, the branch it made for it is removed, so the same name can be
+tried again; a branch that was there before is never touched. Both Claude harnesses choose "Yes, I trust this folder" in Claude's folder-trust picker, and Codex
 "Trust and continue" in its own, so a `--dir` burst into a new folder starts working: you chose that folder when you
 started it. A dialog's key goes only once the cursor is seen on the row it names, whichever row the harness
 highlights first; a picker Effort can't read that way, or one no dialog names (a harness that reworded its choice),

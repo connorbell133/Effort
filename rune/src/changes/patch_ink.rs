@@ -6,10 +6,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::ColorSpan;
 
-use super::{File, Hunk, Kind, Line, split_rows};
+use super::view::CODE;
+use super::{File, Hunk, Kind, Line, hunks, split_rows};
 use crate::Shell;
 
 // Match the existing native highlighter's per-source bound; never join unknown gaps
@@ -30,17 +32,106 @@ struct Cached {
     old_path: Option<String>,
     patch: String,
     dark: bool,
-    ink: Rc<[HunkInk]>,
+    painted: Rc<Patch>,
+}
+
+/// One file's patch, read and painted once, and each column's rows by position.
+pub(super) struct Patch {
+    /// New for each patch read, so a list knows when its rows are others.
+    pub(super) id: u64,
+    pub(super) hunks: Vec<Hunk>,
+    pub(super) ink: Vec<HunkInk>,
+    /// By [`Side`].
+    pub(super) rows: [Vec<Row>; 3],
+    /// The code width of each column's widest line, by [`Side`].
+    pub(super) widths: [f32; 3],
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Side {
+    All,
+    Old,
+    New,
+}
+
+impl Side {
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Side::All => "all",
+            Side::Old => "old",
+            Side::New => "new",
+        }
+    }
+}
+
+pub(super) struct Row {
+    pub(super) hunk: usize,
+    /// Its place among the hunk's rows in this column.
+    pub(super) n: usize,
+    pub(super) what: What,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum What {
+    /// The unchanged lines left out above the hunk.
+    Skipped,
+    /// A line of the hunk, by index.
+    Line(usize),
+    /// Nothing on this side beside the other side's line.
+    Blank,
+}
+
+impl Patch {
+    fn new(hunks: Vec<Hunk>, ink: Vec<HunkInk>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut rows: [Vec<Row>; 3] = Default::default();
+        for (at, hunk) in hunks.iter().enumerate() {
+            let mut push = |side: Side, n, what| {
+                rows[side as usize].push(Row { hunk: at, n, what });
+            };
+            if hunk.skipped > 0 {
+                for side in [Side::All, Side::Old, Side::New] {
+                    push(side, 0, What::Skipped);
+                }
+            }
+            for n in 0..hunk.lines.len() {
+                push(Side::All, n, What::Line(n));
+            }
+            for (n, (old, new)) in split_rows(&hunk.lines).into_iter().enumerate() {
+                for (side, line) in [(Side::Old, old), (Side::New, new)] {
+                    let index = line.and_then(|line| hunk.lines.element_offset(line));
+                    push(side, n, index.map_or(What::Blank, What::Line));
+                }
+            }
+        }
+        // Only the line that looks longest is shaped; a row that proves wider widens its column.
+        let columns = |line: &Line| -> usize {
+            let cells = |c: char| if c.is_ascii() { 1 } else { 2 };
+            line.text.chars().map(cells).sum()
+        };
+        let widths = rows.each_ref().map(|rows| {
+            rows.iter()
+                .filter_map(|row| match row.what {
+                    What::Line(n) => Some(&hunks[row.hunk].lines[n]),
+                    _ => None,
+                })
+                .max_by_key(|line| columns(line))
+                .map_or(0.0, |line| {
+                    rune::text::measure(&line.text, &[], CODE, None).0.ceil()
+                })
+        });
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            hunks,
+            ink,
+            rows,
+            widths,
+        }
+    }
 }
 
 impl Cache {
-    pub(super) fn paint(
-        &self,
-        s: &Shell,
-        file: &File,
-        hunks: &[Hunk],
-        dark: bool,
-    ) -> Rc<[HunkInk]> {
+    pub(super) fn paint(&self, s: &Shell, file: &File, dark: bool) -> Rc<Patch> {
         let mut recent = self.0.borrow_mut();
         if let Some(index) = recent.iter().position(|cached| {
             cached.path == file.path
@@ -49,15 +140,16 @@ impl Cache {
                 && cached.dark == dark
         }) {
             let cached = recent.remove(index).expect("matching patch cache entry");
-            let ink = Rc::clone(&cached.ink);
+            let painted = Rc::clone(&cached.painted);
             recent.push_back(cached);
-            return ink;
+            return painted;
         }
+        let hunks = hunks(&file.patch);
         let mut old_budget = SYNTAX_BYTES_PER_SIDE;
         let mut new_budget = SYNTAX_BYTES_PER_SIDE;
         let mut word_budget = WORD_CELLS_PER_FILE;
         let old_path = file.old_path.as_deref().unwrap_or(&file.path);
-        let ink: Rc<[HunkInk]> = hunks
+        let ink = hunks
             .iter()
             .map(|hunk| {
                 let mut old = syntax(s, &hunk.lines, old_path, true, dark, &mut old_budget);
@@ -84,8 +176,8 @@ impl Cache {
                 }
                 HunkInk { old, new }
             })
-            .collect::<Vec<_>>()
-            .into();
+            .collect();
+        let painted = Rc::new(Patch::new(hunks, ink));
         // A changed patch replaces its own entry.
         recent.retain(|cached| cached.path != file.path || cached.dark != dark);
         if file.patch.len() <= MAX_CACHE_PATCHES {
@@ -98,10 +190,10 @@ impl Cache {
                 old_path: file.old_path.clone(),
                 patch: file.patch.clone(),
                 dark,
-                ink: Rc::clone(&ink),
+                painted: Rc::clone(&painted),
             });
         }
-        ink
+        painted
     }
 }
 
@@ -447,8 +539,7 @@ mod tests {
             truncated: false,
             patch,
         };
-        let paint =
-            |file: &File| cache.paint(&shell, file, &super::super::hunks(&file.patch), true);
+        let paint = |file: &File| cache.paint(&shell, file, true);
         let files: Vec<_> = (0..40)
             .map(|n| {
                 file(
@@ -662,7 +753,7 @@ mod pierre_comparison {
             };
             let hunks = hunks(&file.patch);
             for dark in [false, true] {
-                let ink = cache.paint(&shell, &file, &hunks, dark);
+                let ink = &cache.paint(&shell, &file, dark).ink;
                 let palette = Palette::new(dark);
                 let (mut probes, mut colored, mut equal) = (0, 0, 0);
                 let mut samples = Vec::new();
