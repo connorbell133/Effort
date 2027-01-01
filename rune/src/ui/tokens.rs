@@ -122,6 +122,8 @@ pub const UNLIT_SHARE: f32 = 56.0 / 240.0;
 /// A coloured button is its state colour at this share for the fill, and this for the edge.
 pub const TINT_FILL: f32 = 0.18;
 pub const TINT_EDGE: f32 = 0.45;
+/// An added or removed line of a diff is filled with its colour at this share.
+pub const DIFF_TINT: f32 = 0.16;
 
 // Space.
 /// Inside a small control, and between stacked lines of text.
@@ -151,6 +153,8 @@ pub const BAR_H: f32 = 32.0;
 pub const ROW_LINE_H: f32 = LINE_H + 2.0 * ROW_INSET;
 /// The health line above the sidebar's footer.
 pub const HEALTH_H: f32 = 36.0;
+/// One line of a diff.
+pub const DIFF_LINE_H: f32 = 18.0;
 /// A row's line, which its marks centre on.
 pub const LINE_H: f32 = 20.0;
 /// A pixel symbol.
@@ -166,6 +170,7 @@ pub const ICON_BUTTON: f32 = 22.0;
 /// How far an icon button reaches past its icon on each side.
 pub const ICON_BUTTON_BLEED: f32 = (ICON_BUTTON - MARK) / 2.0;
 pub const SIDEBAR_W: f32 = 332.0;
+pub const PANEL_W: f32 = 380.0;
 
 // Radii.
 pub const RADIUS_SMALL: f32 = 4.0;

@@ -191,6 +191,9 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 - RowMenu's shadow is a raw colour, darker than the shadow token.
 - A bordered pane's border takes up room in Paper and is drawn inside the box in Rune, so Rune
   adds the border's width to the pane's padding.
+- Paper lays each text out in a box a whole number of points wide, rounded up. Rune lays text
+  out at its true width, so a text that follows another on a line (a tab, a fact after a dot, a
+  text button) starts up to a point further left in Rune for each text before it.
 
 ## Checked against Paper
 
@@ -243,6 +246,17 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ConfirmDialog | Old: components, "Confirm dialog example" (its only drawing) | glass-overlays |
 | HoverCard | Old: components, "Hover card example" (its only drawing) | glass-overlays |
 | HoverCardFact | Old: components, "Hover card example" (its only drawing) | glass-overlays |
+| PanelTabs | Components · panel, "Panel tabs", all three rows at the same offsets; orchestrator tabs on States, "Panel · orchestrator tabs", Checkouts | glass-panel |
+| WorkRow | Components · panel, "Work row", all five rows at the same offsets; States, "Panel · orchestrator tabs", Work | glass-panel |
+| FileRow | Components · panel, "File row", all three rows at the same offsets | glass-panel |
+| DiffLine | Components · panel, "Diff line", all three lines at the same offsets; plain on Components · chat, "Diff block" | glass-panel |
+| DiffBlock | Components · chat, "Diff block", same width, height and lines | glass-panel |
+| VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets | glass-panel |
+| LaneAgent | States, "Panel · orchestrator tabs", Checkouts, symbol alone; named on Archive, "Not chosen · dashboard option A" (its only drawing with names) | glass-panel |
+| CheckoutLane | States, "Panel · orchestrator tabs", Checkouts, all five lanes at the same offsets; queued lanes on States, "Panel and chat · where the dashboard's parts went" | glass-panel |
+| ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
+| PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
+| GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
 
 ## Components
 
@@ -271,11 +285,12 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol, AnswerRow. Icons: chevron left and right.
 - [ ] **CenterPanel**: frosted container for the centre of the window.
   - States: fixed height or fit to content.
-- [ ] **ChangesSummary**: header of a changes list.
+- [x] **ChangesSummary**: header of a changes list.
   - States: added, removed, compared line and divider each present or absent; filter off, on; more
     rest, open, none.
   - On demand: the more menu and the filter field.
-  - Not in Paper: the filter field itself.
+  - Not in Paper: the filter field itself. The filter and more icons are 22-point buttons over
+    their 14-point icons, so they can be pressed and focused; nothing moves.
 - [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
   - States: framed or unframed; fixed height or fit; reading width (820).
   - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
@@ -286,10 +301,12 @@ One entry per Paper component, alphabetical.
 - [ ] **ChatTopBar**: effort / block name with the terminal and panel toggles.
   - States: with effort or without (Team lead); machine name present or absent; terminal button
     shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
-- [ ] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
+- [x] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
   - States: fork line or main-checkout mark; finished or not; agents, trouble word, changes and
     number each present or absent; pull request none, open, failed, ready, merged.
   - Uses: PullRequestMark, LaneAgent.
+  - Finished, and a failed or merged pull request, are built from the component's code only: no
+    Paper drawing shows them. The lane is not pressable: Paper gives it a radius but no press.
 - [ ] **CodeBlock**: code or shell output.
   - States: with the language header and copy button, or without (a shell's screen).
   - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code.
@@ -307,25 +324,31 @@ One entry per Paper component, alphabetical.
 - [x] **DayDivider**: a date and time label between two rules. One state.
 - [x] **DetailRow**: a label and value pair.
   - States: value in monospace or plain.
-- [ ] **DiffBlock**: a bordered box of diff lines. One state.
+- [x] **DiffBlock**: a bordered box of diff lines. One state.
   - Uses: DiffLine.
-- [ ] **DiffLine**: one line of a diff.
+  - Compared with plain lines only: no drawing puts numbered lines in a block.
+- [x] **DiffLine**: one line of a diff.
   - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
 - [ ] **EffortPanelTabs**: the orchestrator panel's tab row.
   - States: open tab details, checkouts, work, notes.
+  - Not built: no drawing in the file places it. Every orchestrator panel draws its tabs with
+    PanelTabs set to effort, which is the same row, so Rune draws them with PanelTabs too.
 - [ ] **EventRow**: a one-line log of what a block did.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
     present or absent; link (Brief, Report) with chevron present or absent.
   - Uses: PixelSymbol.
-- [ ] **FileRow**: a changed file with a fold chevron and line counts.
+- [x] **FileRow**: a changed file with a fold chevron and line counts.
   - States: closed, open; change edited, new, deleted; each count present or absent.
+  - Not in Paper, kept from Rune: the whole row is the button that folds it, a closed row takes
+    the hover fill under the pointer, and a folder too long for the row is cut with "…".
 - [x] **FoldLine**: the toggles for finished bursts and shells under an effort.
   - States: finished only, shells only, both; open none, finished, shells.
 - [x] **FooterBar**: the sidebar's bottom bar.
   - States: Project link shown or hidden; usage ring none, ok, low, open.
   - On demand: the ring opens the UsagePopover.
-- [ ] **GlassPanel**: the right panel's glass shell.
+- [x] **GlassPanel**: the right panel's glass shell.
   - States: framed or unframed.
+  - Unframed is built but not compared yet: Paper draws it only inside the Window.
 - [x] **GlassSidebar**: the whole left sidebar.
   - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
     shown or hidden.
@@ -343,9 +366,11 @@ One entry per Paper component, alphabetical.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
 - [x] **JumpToLatest**: a pill that jumps to the newest message. One state.
-- [ ] **LaneAgent**: the block working in a checkout.
+- [x] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
   - Uses: PixelSymbol.
+  - Paper draws asks, running, unseen and idle here; failed and waiting are the same symbol the
+    sidebar row draws.
 - [x] **Menu**: the popup menu container.
   - States: width. Holds MenuItem, MenuDivider, MenuCaption.
 - [x] **MenuCaption**: a section heading in a menu. One state.
@@ -368,12 +393,15 @@ One entry per Paper component, alphabetical.
 - [ ] **Notice**: a centred empty or blocked state.
   - States: symbol none, burst, effort, lead; no button, one, or two.
   - Uses: PixelSymbol, AskButton.
-- [ ] **PanelMessage**: a left-aligned load or error message in a panel.
+- [x] **PanelMessage**: a left-aligned load or error message in a panel.
   - States: text shown or hidden; button shown or hidden.
   - Uses: AskButton.
-- [ ] **PanelTabs**: the right panel's tab strip.
+  - Paper draws it only with its text and button; without either it is built from the
+    component's code.
+- [x] **PanelTabs**: the right panel's tab strip.
   - States: burst (Details, Changes with count, Report when there is one, collapse button) or
     effort (Details, Checkouts, Work, Notes); each tab open or not.
+  - Not in Paper: a closed tab brightens under the pointer, as every quiet control does.
 - [x] **PixelSymbol**: the 8 by 8 pixel status symbol.
   - States: kind burst (circle), effort (lane), lead (rhombus); status running (dithered), asks,
     failed (cross cut out), unseen, waiting, idle.
@@ -435,7 +463,7 @@ One entry per Paper component, alphabetical.
 - [ ] **UserBubble**: a message the user sent.
   - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
   - Uses: ChatImage.
-- [ ] **VerdictBar**: the verdict on a burst, with override buttons.
+- [x] **VerdictBar**: the verdict on a burst, with override buttons.
   - States: waiting (Accept, Reject…); accepted (Reject…); rejected (none); none, no orchestrator
     (Accept, Reject…); you accepted (Reject…); you rejected (none).
   - Uses: AskButton.
@@ -446,7 +474,7 @@ One entry per Paper component, alphabetical.
 - [ ] **Window**: the whole window: sidebar, chat column, optional right panel.
   - States: panel open or closed.
   - Uses: GlassSidebar, ChatColumn, ChatTopBar, GlassPanel, PanelTabs.
-- [ ] **WorkRow**: a pull request or ticket row with status and an optional action button.
+- [x] **WorkRow**: a pull request or ticket row with status and an optional action button.
   - States: kind ticket, pull request; tone plain, needs, failed, merged; linked ticket present or
     absent; action button present or absent.
   - Uses: PullRequestMark, AskButton. Icon: ticket.
