@@ -1,5 +1,6 @@
 //! The lines of the right panel.
 
+mod changes_summary;
 mod checkout_lane;
 mod detail_row;
 mod diff_block;
@@ -7,11 +8,13 @@ mod diff_line;
 mod file_row;
 mod lane_agent;
 mod note_row;
+mod panel_message;
 mod panel_tabs;
 mod section_head;
 mod verdict_bar;
 mod work_row;
 
+pub use changes_summary::{ChangesSummary, changes_summary};
 pub use checkout_lane::{CheckoutLane, checkout_lane};
 pub use detail_row::detail_row;
 pub use diff_block::diff_block;
@@ -19,6 +22,7 @@ pub use diff_line::{Change, diff_line};
 pub use file_row::{FileChange, FileRow, file_row};
 pub use lane_agent::lane_agent;
 pub use note_row::note_row;
+pub use panel_message::panel_message;
 pub use panel_tabs::{Tab, panel_tabs};
 pub use section_head::section_head;
 pub use verdict_bar::{Verdict, verdict_bar};

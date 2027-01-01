@@ -233,6 +233,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets | glass-panel |
 | LaneAgent | States, "Panel · orchestrator tabs", Checkouts, symbol alone; named on Archive, "Not chosen · dashboard option A" (its only drawing with names) | glass-panel |
 | CheckoutLane | States, "Panel · orchestrator tabs", Checkouts, all five lanes at the same offsets; queued lanes on States, "Panel and chat · where the dashboard's parts went" | glass-panel |
+| ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
+| PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel |
 
 ## Components
 
@@ -261,11 +263,12 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol, AnswerRow. Icons: chevron left and right.
 - [ ] **CenterPanel**: frosted container for the centre of the window.
   - States: fixed height or fit to content.
-- [ ] **ChangesSummary**: header of a changes list.
+- [x] **ChangesSummary**: header of a changes list.
   - States: added, removed, compared line and divider each present or absent; filter off, on; more
     rest, open, none.
   - On demand: the more menu and the filter field.
-  - Not in Paper: the filter field itself.
+  - Not in Paper: the filter field itself. The filter and more icons are 22-point buttons over
+    their 14-point icons, so they can be pressed and focused; nothing moves.
 - [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
   - States: framed or unframed; fixed height or fit; reading width (820).
   - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
@@ -306,6 +309,8 @@ One entry per Paper component, alphabetical.
   - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
 - [ ] **EffortPanelTabs**: the orchestrator panel's tab row.
   - States: open tab details, checkouts, work, notes.
+  - Not built: no drawing in the file places it. Every orchestrator panel draws its tabs with
+    PanelTabs set to effort, which is the same row, so Rune draws them with PanelTabs too.
 - [ ] **EventRow**: a one-line log of what a block did.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
     present or absent; link (Brief, Report) with chevron present or absent.
@@ -365,9 +370,11 @@ One entry per Paper component, alphabetical.
 - [ ] **Notice**: a centred empty or blocked state.
   - States: symbol none, burst, effort, lead; no button, one, or two.
   - Uses: PixelSymbol, AskButton.
-- [ ] **PanelMessage**: a left-aligned load or error message in a panel.
+- [x] **PanelMessage**: a left-aligned load or error message in a panel.
   - States: text shown or hidden; button shown or hidden.
   - Uses: AskButton.
+  - Paper draws it only with its text and button; without either it is built from the
+    component's code.
 - [x] **PanelTabs**: the right panel's tab strip.
   - States: burst (Details, Changes with count, Report when there is one, collapse button) or
     effort (Details, Checkouts, Work, Notes); each tab open or not.

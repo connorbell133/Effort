@@ -1507,6 +1507,32 @@ fn panel_page(theme: &Theme) -> Vec<El> {
             theme,
         )
     };
+    // The head of a Changes tab: `whole` has the line counts, what they are compared with and
+    // the divider; `more` is whether the more button's menu is open, `None` for no button.
+    let summary = |key: &str, files: &str, whole: bool, filtered: bool, more: Option<bool>| {
+        panel::changes_summary(
+            &panel::ChangesSummary {
+                files,
+                added: whole.then_some("+182"),
+                removed: whole.then_some("−37"),
+                compared: whole.then_some("cart-summary, since it branched from main"),
+                filtered,
+                divider: whole,
+            },
+            button(&format!("g-changes-{key}-filter"), "Filter files"),
+            more.map(|open| {
+                (
+                    button(&format!("g-changes-{key}-more"), "More view options"),
+                    open,
+                )
+            }),
+            theme,
+        )
+    };
+    let changes_tabs = |key: &str| tabs(key, &[("Details", ""), ("Changes", "4")], "Changes", true);
+    let numbered = |number: &str, change: panel::Change, code: &str| {
+        panel::diff_line(Some(number), change, code, theme)
+    };
     let verdict = |state: panel::Verdict| {
         panel::verdict_bar(
             state,
@@ -1686,6 +1712,136 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                         .child(tone("g-tone-needs", "Open pull request", Tone::Needs))
                         .child(tone("g-tone-finished", "Accept", Tone::Finished))
                         .child(tone("g-tone-failed", "Stop", Tone::Failed)),
+                ],
+            ),
+        ]),
+        column(vec![
+            pane(
+                "Panel · Changes",
+                vec![
+                    changes_tabs("changes"),
+                    summary("changes", "4 files", true, false, Some(false)),
+                    file(
+                        "changes",
+                        "CartSummary.tsx",
+                        "src/checkout",
+                        "96",
+                        "31",
+                        true,
+                        FileChange::Edited,
+                    ),
+                    col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children([
+                        numbered("41", Change::Same, "  const items = useCart();"),
+                        numbered("42", Change::Removed, "  const total = sum(items);"),
+                        numbered("42", Change::Added, "  const totals = useTotals(items);"),
+                        numbered("43", Change::Added, "  const { tax, shipping } = totals;"),
+                        numbered("44", Change::Same, " "),
+                        numbered("45", Change::Same, "  return ("),
+                        numbered("46", Change::Removed, "    <Total value={total} />"),
+                        numbered("46", Change::Added, "    <Totals {...totals} />"),
+                    ]),
+                    file(
+                        "changes",
+                        "totals.ts",
+                        "src/checkout",
+                        "58",
+                        "",
+                        false,
+                        FileChange::New,
+                    ),
+                    file(
+                        "changes",
+                        "totals.test.ts",
+                        "src/checkout",
+                        "28",
+                        "",
+                        false,
+                        FileChange::New,
+                    ),
+                    file(
+                        "changes",
+                        "OldSummary.tsx",
+                        "src/checkout/legacy",
+                        "",
+                        "6",
+                        false,
+                        FileChange::Deleted,
+                    ),
+                ],
+            ),
+            pane(
+                "More menu open",
+                vec![
+                    changes_tabs("more"),
+                    summary("more", "4 files", true, false, Some(true)),
+                    file(
+                        "more",
+                        "CartSummary.tsx",
+                        "src/checkout",
+                        "96",
+                        "31",
+                        false,
+                        FileChange::Edited,
+                    ),
+                    file(
+                        "more",
+                        "totals.ts",
+                        "src/checkout",
+                        "58",
+                        "",
+                        false,
+                        FileChange::New,
+                    ),
+                    file(
+                        "more",
+                        "totals.test.ts",
+                        "src/checkout",
+                        "28",
+                        "",
+                        false,
+                        FileChange::New,
+                    ),
+                    file(
+                        "more",
+                        "OldSummary.tsx",
+                        "src/checkout/legacy",
+                        "",
+                        "6",
+                        false,
+                        FileChange::Deleted,
+                    ),
+                ],
+            ),
+            pane(
+                "Changes with a filter that matches nothing",
+                vec![
+                    changes_tabs("none"),
+                    summary("none", "0 of 4 files", false, true, None),
+                    panel::panel_message(
+                        "No changed file matches “README”",
+                        "The filter looks at file names and folders.",
+                        Some((button("g-message-clear", "Clear filter"), "Clear filter")),
+                        theme,
+                    ),
+                ],
+            ),
+            pane(
+                "Details did not load",
+                vec![
+                    tabs("failed", &[("Details", "")], "Details", true),
+                    panel::panel_message(
+                        "Details for cart-summary did not load",
+                        "Check that the Effort engine is running, then try again.",
+                        Some((button("g-message-retry", "Try again"), "Try again")),
+                        theme,
+                    ),
+                ],
+            ),
+            pane(
+                "Panel message · title alone, no button (not in Paper)",
+                vec![
+                    panel::panel_message("Nothing has changed yet", "", None, theme),
+                    panel::panel_message("GitHub did not answer", "Data is 40m old", None, theme),
                 ],
             ),
         ]),
