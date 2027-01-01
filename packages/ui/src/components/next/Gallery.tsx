@@ -4,6 +4,7 @@ import { type ThemePreferenceMode, useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { GalleryControls } from "./GalleryControls";
 import { Sample, Section } from "./GalleryParts";
+import { GalleryRows } from "./GalleryRows";
 import { ModelMark } from "./ModelMark";
 import { PixelSymbol } from "./PixelSymbol";
 import type { PixelKind, PixelStatus } from "./PixelSymbol.logic";
@@ -37,7 +38,7 @@ export function Gallery() {
         <header className="flex flex-wrap items-end justify-between gap-(--space-pad)">
           <div className="flex flex-col gap-1">
             <h1 className="text-title font-medium text-text">Design gallery</h1>
-            <p className="text-fact text-quiet">The redesign's parts, bottom up: marks, then small controls.</p>
+            <p className="text-fact text-quiet">The redesign's parts, bottom up: marks, small controls, then rows.</p>
           </div>
           <div role="group" aria-label="Theme" className="flex gap-1 rounded-lg border border-line p-1">
             {MODES.map((mode) => (
@@ -109,6 +110,7 @@ export function Gallery() {
         </Section>
 
         <GalleryControls />
+        <GalleryRows />
       </div>
     </main>
   );
