@@ -383,6 +383,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_preview::Overlay::Filter,
                 ))
             }),
+            ("glass-sidebar-project", |s| {
+                s.glass = Some(glass_preview::Preview::showing(
+                    glass_preview::Overlay::Project,
+                ))
+            }),
             ("glass-sidebar-effort-menu", |s| {
                 s.glass = Some(glass_preview::Preview::showing(
                     glass_preview::Overlay::RowMenu("Mobile nav"),

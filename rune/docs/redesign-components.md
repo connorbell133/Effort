@@ -92,9 +92,14 @@ Everything that shows only after a press, hover or keystroke, with its contents 
 - [x] **Effort row menu**: "New burst…", "Effort settings…", "Doctor", divider, "Sweep finished
   work…", "Archive effort…" (red). 220 wide on its newer drawing, not 190.
   - Not in Paper, kept from Rune: where it opens and how it closes, as the burst's menu.
-- [ ] **Project picker**, from the project name: host "studio"; "storefront" (checked);
+- [x] **Project picker**, from the project name: host "studio"; "storefront" (checked);
   "marketing-site" "2 need you"; host "laptop · not reachable"; "mobile-app"; divider; "Add
   project…".
+  - Not in Paper, kept from Rune: where it opens (under the project's name, left edges in line,
+    4 apart); Escape, a press outside or the name again closes it and focus goes back to the
+    name; the arrow keys move between items.
+  - Differs: Paper lets "marketing-site" run whole into the gap before "2 need you"; Rune cuts
+    it to "marketing-…" to keep the gap.
 - [ ] **Usage popover**, from the footer ring: "Usage" and "Choose what shows here"; then one
   block per provider with its plan and rows: Claude (5-hour, Weekly), Codex (5-hour, Weekly),
   Vercel AI Gateway, pay as you go ("This month" against a budget, then a line per model).
@@ -227,6 +232,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | MenuDivider | Components · sidebar, "Filter menu" | glass-overlays |
 | Project picker rows | Components · sidebar, "Menus", project picker | glass-overlays |
 | Filter menu | States, "Sidebar · in use", "Filter menu, beside the sidebar", place and size to the point | glass-sidebar-filter |
+| Project picker | Components · sidebar, "Menus", project picker, 190 by 195 (not drawn in place) | glass-sidebar-project |
 | Burst and Team lead row menu | Components · sidebar, "Menus", 190 by 74 (not drawn in place) | glass-sidebar-row-menu |
 | Effort row menu | States, "Panel · orchestrator tabs", "Sidebar · effort row menu", 220 by 177 (not drawn in place) | glass-sidebar-effort-menu |
 | MenuCaption | Old: components, "View menu example" (its only drawing) | glass-overlays |

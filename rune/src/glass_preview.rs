@@ -19,6 +19,8 @@ pub enum Overlay {
     RowMenu(&'static str),
     /// The filter menu, from the Efforts label's filter button.
     Filter,
+    /// The project picker, from the project's name.
+    Project,
 }
 
 /// What the person has done in the preview.
@@ -387,6 +389,53 @@ fn filter_menu(p: &Preview, cx: &Cx<Shell>, theme: &Theme) -> Option<El> {
         ],
         theme,
     ))
+}
+
+const PROJECT: &str = "glass-project";
+
+/// The project picker. Paper draws what is in it but not where it opens, so it opens where
+/// Rune's does: under the project's name, their left edges in line.
+fn project_menu(theme: &Theme) -> El {
+    let project = |says: Item<'static>| {
+        let does = format!("Opens {}. Not connected in this preview.", says.label);
+        item(PROJECT, says, &does, |_| {}, theme)
+    };
+    menus::menu(
+        pane("glass-project-popup", "menu", "Projects", PROJECT)
+            .anchored(PROJECT, Side::Bottom, Align::Start, tokens::TIGHT)
+            .anchored_round(),
+        MENU_W,
+        vec![
+            menus::menu_host("studio", true, theme),
+            project(Item {
+                label: "storefront",
+                checked: true,
+                ..Item::default()
+            }),
+            project(Item {
+                label: "marketing-site",
+                alert: "2 need you",
+                ..Item::default()
+            }),
+            menus::menu_host("laptop · not reachable", false, theme),
+            project(Item {
+                label: "mobile-app",
+                ..Item::default()
+            }),
+            menus::menu_divider(theme),
+            item(
+                PROJECT,
+                Item {
+                    label: "Add project…",
+                    ..Item::default()
+                },
+                "Opens the add project form. Not connected in this preview.",
+                |_| {},
+                theme,
+            ),
+        ],
+        theme,
+    )
 }
 
 /// Paper's menu width, on the sidebar sheet and every screen.
@@ -801,12 +850,15 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
                 .child(sidebar::sidebar(
                     Sidebar {
                         project: "storefront",
-                        project_button: button(
-                            "glass-project".into(),
-                            "Project: storefront".into(),
-                            "Chooses another project. Not connected in this preview.".into(),
-                        )
-                        .on_press(on(|_| {})),
+                        project_button: opener(
+                            p,
+                            Overlay::Project,
+                            button(
+                                PROJECT.into(),
+                                "Project: storefront".into(),
+                                "Opens the list of projects, to choose another.".into(),
+                            ),
+                        ),
                         collapse: button(
                             "glass-collapse".into(),
                             "Hide the sidebar".into(),
@@ -827,6 +879,7 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
         .children(p.overlay.and_then(|overlay| match overlay {
             Overlay::RowMenu(name) => Some(row_menu(name, &theme)),
             Overlay::Filter => filter_menu(p, cx, &theme),
+            Overlay::Project => Some(project_menu(&theme)),
         }))
 }
 
@@ -881,6 +934,11 @@ mod tests {
         assert!(drawn(&rt, "glass-menu:Archive effort…"), "an effort's menu");
         click(&mut rt, "glass-menu:Doctor");
         assert!(!drawn(&rt, "glass-row-menu-popup"), "picking closes it");
+    }
+
+    #[test]
+    fn the_projects_name_opens_the_project_picker() {
+        opens_and_closes("glass-project", "glass-project-popup");
     }
 
     /// Paper's "Sidebar · in use": 6 right of the sidebar, its top 5 above the filter button's.
