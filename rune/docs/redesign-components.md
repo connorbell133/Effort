@@ -40,7 +40,7 @@ Each layer uses only the ones before it. Within a layer, any order.
   Smooth on the GPU renderer; the CPU test renderer draws rings, so take gallery pictures without
   `RUNE_CPU_FIRST`.
 - [x] **Glass**: surface fill, 40 blur, hairline border, shadow.
-- [~] **Icon set**: every icon a component draws, at its own size and stroke (`ui/marks.rs`), and
+- [~] **Icon set**: every icon a component draws, at its own size and stroke (`ui/marks/icons.rs`), and
   the usage ring and wordmark. The paths are copied from the components' code; each icon is
   compared with a drawing when the component that draws it is. The checkout lane's fork line and main mark come with that row.
 - [ ] **Appearance settings**: glass strength and chat tint are settings.

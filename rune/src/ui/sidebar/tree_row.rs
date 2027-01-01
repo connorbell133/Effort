@@ -1,11 +1,8 @@
-//! The sidebar's rows: the tree row every effort, burst and shell is, the card a question
-//! becomes, and the fold line under an effort's bursts.
-
 use rune::{Current, El, col, el, row, text};
 
-use super::controls::{self, Tone};
-use super::marks::{self, PixelKind, PixelStatus, PullRequest};
-use super::tokens::{self, Theme};
+use crate::ui::controls;
+use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
+use crate::ui::tokens::{self, Theme};
 
 /// What a tree row names. An effort and the Team lead use the larger name; a shell is a terminal
 /// block, with a terminal mark and its port in place of the other marks.
@@ -61,7 +58,7 @@ fn lead_in(nested: bool) -> f32 {
 }
 
 /// Where text starts under a nested row's name: past its padding, indent, symbol and gap.
-const TEXT_INSET: f32 = tokens::PAD + tokens::INDENT + tokens::SYMBOL + tokens::GAP;
+pub(super) const TEXT_INSET: f32 = tokens::PAD + tokens::INDENT + tokens::SYMBOL + tokens::GAP;
 
 fn symbol(row_: &TreeRow, theme: &Theme) -> El {
     let mark = match row_.kind {
@@ -207,141 +204,6 @@ pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
             0.0
         })
         .child(line)
-}
-
-/// The parts of an ask card that can be pressed or typed in.
-pub struct AskParts {
-    /// Opens the burst's conversation.
-    pub open: El,
-    /// The reply: a text input, a dictation button and Send. Left out where the question has
-    /// choices to pick from, which the conversation shows.
-    pub reply: Option<(El, El, El)>,
-}
-
-/// A burst that asks, in place of its tree row: its question cut to three lines, and a reply.
-pub fn ask_card(
-    name: &str,
-    harness: Option<&str>,
-    question: &str,
-    parts: AskParts,
-    theme: &Theme,
-) -> El {
-    let head = row()
-        .h(tokens::ROW_LINE_H)
-        .gap(tokens::GAP)
-        .center_y()
-        .child(marks::pixel_symbol(
-            PixelKind::Burst,
-            PixelStatus::Asks,
-            theme,
-        ))
-        .child(
-            text(name.to_owned())
-                .font(tokens::ROW_SEMIBOLD)
-                .color(theme.text)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        )
-        .child(match harness {
-            Some(harness) => marks::model_mark(harness, theme),
-            None => marks::empty_mark(),
-        });
-    let mut actions = row().gap(tokens::TIGHT + 2.0).center_y();
-    if let Some((field, mic, send)) = parts.reply {
-        actions = actions
-            .child(controls::reply_field(field, "Reply", theme))
-            .child(controls::voice_button(mic, false, theme))
-            .child(controls::ask_button(send, "Send", Tone::Text, theme));
-    }
-    actions = actions.child(controls::ask_button(parts.open, "Open", Tone::Text, theme));
-    el().py(2.0).pl(tokens::INDENT).child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .radius(tokens::RADIUS_CARD)
-            .fill(theme.raised)
-            .px(tokens::PAD)
-            .pb(tokens::PAD)
-            .child(head)
-            .child(
-                col()
-                    .pl(tokens::SYMBOL + tokens::GAP)
-                    .gap(tokens::SNUG)
-                    .child(
-                        text(question.to_owned())
-                            .font(tokens::MENU)
-                            .color(theme.body)
-                            .max_lines(3),
-                    )
-                    .child(actions),
-            ),
-    )
-}
-
-/// Which of an effort's two folds is open. Opening one closes the other.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Fold {
-    #[default]
-    None,
-    Finished,
-    Shells,
-}
-
-/// The line under an effort's bursts with its two toggles, such as "1 finished · 2 shells".
-/// Each is `(words, button)`; the line is left out when both are.
-pub fn fold_line(
-    finished: Option<(String, El)>,
-    shells: Option<(String, El)>,
-    open: Fold,
-    theme: &Theme,
-) -> Option<El> {
-    if finished.is_none() && shells.is_none() {
-        return None;
-    }
-    let both = finished.is_some() && shells.is_some();
-    let toggle = |part: Option<(String, El)>, which: Fold| {
-        part.map(|(words, button)| {
-            controls::focus(button, theme)
-                .expanded(open == which)
-                .radius(tokens::RADIUS_SMALL)
-                .hover_group()
-                .child(
-                    text(words)
-                        .font(tokens::ROW)
-                        .color(if open == which {
-                            theme.text
-                        } else {
-                            theme.quiet
-                        })
-                        .group_color(theme.text)
-                        .a11y_hidden(),
-                )
-        })
-    };
-    Some(
-        row()
-            .gap(tokens::GAP)
-            .center_y()
-            .py(tokens::ROW_INSET)
-            .pl(TEXT_INSET)
-            .pr(tokens::PAD)
-            .children(toggle(finished, Fold::Finished))
-            .children(both.then(|| text("·").font(tokens::ROW).color(theme.quiet).a11y_hidden()))
-            .children(toggle(shells, Fold::Shells)),
-    )
-}
-
-/// A quiet line where an effort's bursts would be: "No bursts yet".
-pub fn note_line(words: &str, theme: &Theme) -> El {
-    el().py(tokens::ROW_INSET)
-        .pl(TEXT_INSET)
-        .pr(tokens::PAD)
-        .child(
-            text(words.to_owned())
-                .font(tokens::MENU_ROW)
-                .color(theme.quiet),
-        )
 }
 
 /// Marks the row that is open, for assistive technology.

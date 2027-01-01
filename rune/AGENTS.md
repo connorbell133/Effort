@@ -74,7 +74,8 @@ component should look like when Paper shows it.
   with its variants and states, including those that only show on demand (menus, popovers,
   dialogs, usage meters, empty, loading and error states).
 - Build in `src/ui/`, smallest first: tokens, marks, controls, menus and popovers, rows, then
-  regions. Show each component in every state in a gallery scene and compare it with its Paper
+  regions. One file per Paper component, named after it, in its layer's folder; the folder's
+  `mod.rs` re-exports it, and a test keeps a layer from importing one below it. Show each component in every state in a gallery scene and compare it with its Paper
   drawing before starting the next.
 - Assemble a screen only from components already built and checked. A component that is not
   built yet stays an unticked item on the list, named in the commit; never draw a one-off

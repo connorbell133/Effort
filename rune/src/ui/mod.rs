@@ -2,22 +2,30 @@
 //! in this list and knows nothing of those below:
 //!
 //! 1. `tokens`: the theme. The only place a colour, text style or radius is written.
-//! 2. `surface`: the window's backdrop and the glass pane.
+//! 2. `surface`: the window's backdrop, the glass pane and the lifted pane.
 //! 3. `marks`: pixel symbols, the pull request and model marks, icons.
-//! 4. `controls`: buttons, fields, meters, and the small labelled lines of a panel.
-//! 5. `overlays`: menus, the usage popover, the confirm dialog, the hover card.
-//! 6. `rows`: the tree row, the ask card, the fold line.
-//! 7. `sidebar`: the sidebar, laid out from the layers above.
+//! 4. `controls`: buttons, fields and meters.
+//! 5. `menus`: the popup menu and its items.
+//! 6. `popovers`: the usage popover, the confirm dialog, the hover card.
+//! 7. `panel`: the lines of the right panel.
+//! 8. `chat`: the parts of the conversation.
+//! 9. `sidebar`: the left sidebar and its rows.
+//!
+//! Each folder holds one file per Paper component, named after it, and its `mod.rs` re-exports
+//! them, so a caller writes `ui::controls::ask_button` and a block imports a layer above it as
+//! `crate::ui::<layer>`. A test keeps the order.
 //!
 //! A block takes plain values and draws. It never reads the app's state or the engine: where a
 //! block can be pressed or typed in, its caller hands it an element that already carries the
 //! key, the accessible name and the handler, and the block adds the look. Two tests below keep
 //! both rules.
 
+pub mod chat;
 pub mod controls;
 pub mod marks;
-pub mod overlays;
-pub mod rows;
+pub mod menus;
+pub mod panel;
+pub mod popovers;
 pub mod sidebar;
 pub mod surface;
 pub mod tokens;
@@ -61,17 +69,52 @@ mod tests {
 
     /// Every file in this folder but `skip`, with its source up to its own tests.
     fn sources(skip: &str) -> Vec<(String, String)> {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui");
-        std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui"));
+        let list = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
+            let entries = std::fs::read_dir(dir).unwrap();
+            entries.map(|entry| entry.unwrap().path()).collect()
+        };
+        list(dir)
+            .into_iter()
+            .flat_map(|path| {
+                if path.is_dir() {
+                    list(&path)
+                } else {
+                    vec![path]
+                }
+            })
             .filter(|path| path.file_name().unwrap() != skip)
             .map(|path| {
                 let source = std::fs::read_to_string(&path).unwrap();
                 let code = source.split("#[cfg(test)]").next().unwrap().to_owned();
-                (path.display().to_string(), code)
+                let name = path.strip_prefix(dir).unwrap().display().to_string();
+                (name, code)
             })
             .collect()
+    }
+
+    /// A block draws only with layers above its own, and names them as `crate::ui::<layer>`.
+    #[test]
+    fn a_layer_imports_only_the_layers_above_it() {
+        const LAYERS: [&str; 9] = [
+            "tokens", "surface", "marks", "controls", "menus", "popovers", "panel", "chat",
+            "sidebar",
+        ];
+        let place = |name: &str| LAYERS.iter().position(|layer| *layer == name);
+        for (path, code) in sources("mod.rs") {
+            let layer = path.split(['/', '.']).next().unwrap();
+            let own = place(layer).unwrap_or_else(|| panic!("{path} is in no listed layer"));
+            assert!(
+                !code.contains("super::super"),
+                "{path} climbs with super::super"
+            );
+            for used in code.split("crate::ui::").skip(1) {
+                let used = used.split(|c: char| !c.is_alphanumeric() && c != '_');
+                let used = used.into_iter().next().unwrap();
+                let above = place(used).is_some_and(|at| at < own);
+                assert!(above, "{path} (layer {layer}) imports `{used}`");
+            }
+        }
     }
 
     #[test]

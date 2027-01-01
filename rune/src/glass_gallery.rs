@@ -8,9 +8,9 @@ use rune::{Color, Cx, El, Icon, TextEdit, Tx, col, el, icon, row, text, text_inp
 use crate::Shell;
 use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
-use crate::ui::overlays::{self, Item};
+use crate::ui::menus::{self, Item};
 use crate::ui::tokens::{self, Theme};
-use crate::ui::{sidebar, surface};
+use crate::ui::{chat, panel, popovers, sidebar, surface};
 
 /// Which layer of the list the gallery shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,7 +479,7 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             ),
             group(
                 "ZoneLabel",
-                vec![controls::zone_label(
+                vec![sidebar::zone_label(
                     "Efforts",
                     vec![
                         controls::icon_button(
@@ -563,8 +563,8 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             group(
                 "UsageRow · limit, low, spend with no budget",
                 vec![
-                    controls::usage_row("5-hour", "Resets 5:10 PM", "29% used", 0.29, false, theme),
-                    controls::usage_row(
+                    popovers::usage_row("5-hour", "Resets 5:10 PM", "29% used", 0.29, false, theme),
+                    popovers::usage_row(
                         "Weekly",
                         "Resets Sat 5:00 AM",
                         "82% used",
@@ -572,7 +572,7 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                         true,
                         theme,
                     ),
-                    controls::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
+                    popovers::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
                 ],
                 theme,
             ),
@@ -612,9 +612,9 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             group(
                 "SectionHead · title, with a note, with an action",
                 vec![
-                    controls::section_head("Checkouts", "", vec![], theme),
-                    controls::section_head("Work", "3 open", vec![], theme),
-                    controls::section_head(
+                    panel::section_head("Checkouts", "", vec![], theme),
+                    panel::section_head("Work", "3 open", vec![], theme),
+                    panel::section_head(
                         "Handoff",
                         "Written 3:10 PM",
                         vec![
@@ -632,14 +632,14 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             group(
                 "DetailRow · code, plain",
                 vec![
-                    controls::detail_row("Branch", "cart-summary", true, theme),
-                    controls::detail_row("Model", "Claude Opus", false, theme),
+                    panel::detail_row("Branch", "cart-summary", true, theme),
+                    panel::detail_row("Model", "Claude Opus", false, theme),
                 ],
                 theme,
             ),
             group(
                 "NoteRow",
-                vec![controls::note_row(
+                vec![panel::note_row(
                     "2:40 PM",
                     "Keep the old summary behind checkout_v2 until Friday.",
                     theme,
@@ -648,7 +648,7 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             ),
             group(
                 "DayDivider",
-                vec![controls::day_divider("Today 2:14 PM", theme)],
+                vec![chat::day_divider("Today 2:14 PM", theme)],
                 theme,
             ),
         ],
@@ -667,7 +667,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
             .label(name.to_owned())
     };
     let item = |key: &str, says: Item| {
-        overlays::menu_item(button(key, says.label).role("menuitem"), says, theme)
+        menus::menu_item(button(key, says.label).role("menuitem"), says, theme)
     };
     let plain = |key: &str, label: &'static str| {
         item(
@@ -688,7 +688,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         .gap(tokens::INDENT)
         .child(stack(
             "Filter menu",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-filter", "Filter"),
                 MENU_W,
                 vec![
@@ -708,7 +708,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             ..Item::default()
                         },
                     ),
-                    overlays::menu_divider(theme),
+                    menus::menu_divider(theme),
                     item(
                         "g-filter-top",
                         Item {
@@ -717,7 +717,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             ..Item::default()
                         },
                     ),
-                    overlays::menu_divider(theme),
+                    menus::menu_divider(theme),
                     plain("g-filter-reset", "Reset to defaults"),
                 ],
                 theme,
@@ -725,7 +725,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         ))
         .child(stack(
             "Burst and Team lead menu · first item lit",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-burst", "Burst"),
                 MENU_W,
                 vec![
@@ -744,7 +744,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         ))
         .child(stack(
             "Changes more menu",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-changes", "Changes"),
                 MENU_W,
                 vec![
@@ -757,7 +757,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             ..Item::default()
                         },
                     ),
-                    overlays::menu_divider(theme),
+                    menus::menu_divider(theme),
                     plain("g-changes-split", "Split view"),
                 ],
                 theme,
@@ -767,14 +767,14 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         .gap(tokens::INDENT)
         .child(stack(
             "Effort menu · a red item",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-effort", "Effort"),
                 MENU_W,
                 vec![
                     plain("g-effort-burst", "New burst…"),
                     plain("g-effort-settings", "Effort settings…"),
                     plain("g-effort-doctor", "Doctor"),
-                    overlays::menu_divider(theme),
+                    menus::menu_divider(theme),
                     plain("g-effort-sweep", "Sweep finished work…"),
                     item(
                         "g-effort-archive",
@@ -790,11 +790,11 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         ))
         .child(stack(
             "Project picker",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-project", "Projects"),
                 MENU_W,
                 vec![
-                    overlays::menu_host("studio", true, theme),
+                    menus::menu_host("studio", true, theme),
                     item(
                         "g-project-storefront",
                         Item {
@@ -811,9 +811,9 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             ..Item::default()
                         },
                     ),
-                    overlays::menu_host("laptop · not reachable", false, theme),
+                    menus::menu_host("laptop · not reachable", false, theme),
                     plain("g-project-mobile", "mobile-app"),
-                    overlays::menu_divider(theme),
+                    menus::menu_divider(theme),
                     plain("g-project-add", "Add project…"),
                 ],
                 theme,
@@ -821,11 +821,11 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         ))
         .child(stack(
             "MenuCaption, and an item with a command and a note",
-            vec![overlays::menu(
+            vec![menus::menu(
                 pane("g-menu-slash", "Commands"),
                 MENU_W + 90.0,
                 vec![
-                    overlays::menu_caption("Show", theme),
+                    menus::menu_caption("Show", theme),
                     item(
                         "g-slash-compact",
                         Item {
@@ -849,17 +849,17 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         ));
     let usage = stack(
         "UsagePopover · two plans and a gateway",
-        vec![overlays::usage_popover(
+        vec![popovers::usage_popover(
             col().key("g-usage").role("dialog").label("Usage"),
             button("g-usage-choose", "Choose what shows here"),
             vec![
-                overlays::usage_provider(
+                popovers::usage_provider(
                     Some("claude"),
                     "Claude",
                     "Max plan",
                     false,
                     vec![
-                        controls::usage_row(
+                        popovers::usage_row(
                             "5-hour",
                             "Resets 5:10 PM",
                             "29% used",
@@ -867,7 +867,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             false,
                             theme,
                         ),
-                        controls::usage_row(
+                        popovers::usage_row(
                             "Weekly",
                             "Resets Sat 5:00 AM",
                             "82% used",
@@ -878,13 +878,13 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                     ],
                     theme,
                 ),
-                overlays::usage_provider(
+                popovers::usage_provider(
                     Some("codex"),
                     "Codex",
                     "Plus plan",
                     true,
                     vec![
-                        controls::usage_row(
+                        popovers::usage_row(
                             "5-hour",
                             "Resets 6:40 PM",
                             "12% used",
@@ -892,7 +892,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             false,
                             theme,
                         ),
-                        controls::usage_row(
+                        popovers::usage_row(
                             "Weekly",
                             "Resets Mon 9:00 AM",
                             "46% used",
@@ -903,13 +903,13 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                     ],
                     theme,
                 ),
-                overlays::usage_provider(
+                popovers::usage_provider(
                     None,
                     "Vercel AI Gateway",
                     "Pay as you go",
                     true,
                     vec![
-                        controls::usage_row(
+                        popovers::usage_row(
                             "This month",
                             "of $50 budget",
                             "$14.20",
@@ -917,8 +917,8 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                             false,
                             theme,
                         ),
-                        controls::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
-                        controls::usage_row("deepseek-reasoner", "", "$4.40", 0.0, false, theme),
+                        popovers::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
+                        popovers::usage_row("deepseek-reasoner", "", "$4.40", 0.0, false, theme),
                     ],
                     theme,
                 ),
@@ -926,12 +926,12 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
             theme,
         )],
     );
-    let fact = |label: &str, value: &str| overlays::hover_card_fact(label, value, theme);
+    let fact = |label: &str, value: &str| popovers::hover_card_fact(label, value, theme);
     let cards = col()
         .gap(tokens::INDENT)
         .child(stack(
             "ConfirmDialog",
-            vec![overlays::confirm_dialog(
+            vec![popovers::confirm_dialog(
                 col()
                     .key("g-confirm")
                     .role("dialog")
@@ -947,7 +947,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
         .child(stack(
             "HoverCard · with a note, without",
             vec![
-                overlays::hover_card(
+                popovers::hover_card(
                     col().key("g-hover").role("tooltip").label("promo-codes"),
                     "promo-codes",
                     "CI failed 20 minutes ago",
@@ -961,7 +961,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
                     ],
                     theme,
                 ),
-                overlays::hover_card(
+                popovers::hover_card(
                     col()
                         .key("g-hover-plain")
                         .role("tooltip")

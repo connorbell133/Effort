@@ -6,8 +6,7 @@ use rune::{Cx, El, TextEdit, Tx, el, row, text_input};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
-use crate::ui::rows::{self, AskParts, Fold, RowKind, TreeRow, TreeRowParts};
-use crate::ui::sidebar::{self, Sidebar};
+use crate::ui::sidebar::{self, AskParts, Fold, RowKind, Sidebar, TreeRow, TreeRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{controls, surface};
 
@@ -247,7 +246,7 @@ fn tree_row(
             p.fold = Fold::None;
         }
     }));
-    rows::tree_row(
+    sidebar::tree_row(
         &TreeRow {
             kind: sample.kind,
             status: sample.status,
@@ -282,7 +281,7 @@ fn ask_card(p: &Preview, sample: &Sample, question: &str, theme: &Theme) -> El {
         .description("Your answer to the question. Return sends it.")
         .on_edit_opt(|s: &mut Shell| s.glass.as_mut().map(|p| &mut p.reply))
         .on_submit(on(|p| p.reply = TextEdit::default()));
-    rows::ask_card(
+    sidebar::ask_card(
         name,
         sample.harness,
         question,
@@ -350,7 +349,7 @@ fn group(
     };
     out.extend(bursts.iter().map(child));
     if bursts.is_empty() && finished.is_empty() && shells.is_empty() {
-        out.push(rows::note_line("No bursts yet", theme));
+        out.push(sidebar::note_line("No bursts yet", theme));
     }
     // A search shows everything it matches, so there is nothing left to fold.
     if !query.is_empty() {
@@ -371,7 +370,7 @@ fn group(
             )
         })
     };
-    out.extend(rows::fold_line(
+    out.extend(sidebar::fold_line(
         toggle(finished.len(), "finished", "finished", Fold::Finished),
         toggle(shells.len(), "shell", "shells", Fold::Shells),
         p.fold,
@@ -411,7 +410,7 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
         let toggle = fold_button(LEAD.row.name, open).on_press(on(|p| p.lead_open = !p.lead_open));
         out.extend(group(p, &LEAD, open, toggle, &query, theme));
     }
-    out.push(controls::zone_label(
+    out.push(sidebar::zone_label(
         "Efforts",
         vec![
             controls::icon_button(
