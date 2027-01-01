@@ -6,9 +6,11 @@
 use rune::{El, col, row, text};
 
 use crate::glass_gallery::{Gallery, button};
+use crate::ui::chat::{self, Activity, ActivityRow};
 use crate::ui::marks::{PixelKind, PixelStatus};
+use crate::ui::panel::{self, Change};
+use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
-use crate::ui::{chat, surface};
 
 /// The sheet is this wide in Paper; its two columns share it.
 pub const SHEET_W: f32 = 1320.0;
@@ -27,12 +29,16 @@ fn group(name: &str, note: &str, samples: Vec<El>, theme: &Theme) -> El {
                 .child(
                     text(name.to_owned())
                         .font(tokens::MENU_SEMIBOLD)
-                        .color(theme.text),
+                        .color(theme.text)
+                        .wrap()
+                        .shrink(),
                 )
                 .child(
                     text(note.to_owned())
                         .font(tokens::FACT_MENU)
-                        .color(theme.quiet),
+                        .color(theme.quiet)
+                        .wrap()
+                        .shrink(),
                 ),
         )
         .children(samples)
@@ -93,6 +99,210 @@ fn state_lines(theme: &Theme) -> El {
                 "",
             ),
         ],
+        theme,
+    )
+}
+
+/// A state Paper draws on another page: what it is in small words, then the sample in a keyed
+/// box as wide as that drawing.
+fn extra(key: &str, words: &str, width: f32, sample: El, theme: &Theme) -> El {
+    col()
+        .py(tokens::PAD)
+        .gap(tokens::GAP)
+        .child(
+            text(words.to_owned())
+                .font(tokens::FACT_MENU)
+                .color(theme.quiet),
+        )
+        .child(
+            col()
+                .key(format!("g-chat-{key}"))
+                .w(width)
+                .self_start()
+                .child(sample),
+        )
+}
+
+/// An activity row on sample words. `fold`: `""` for a row that does not open, `">"` closed,
+/// `"v"` open.
+#[allow(clippy::too_many_arguments)]
+fn activity(
+    key: &str,
+    activity: Activity,
+    label: &str,
+    detail: &str,
+    counts: (&str, &str),
+    fold: &str,
+    live: bool,
+    theme: &Theme,
+) -> El {
+    let fold = (!fold.is_empty()).then_some(fold == "v");
+    chat::activity_row(
+        match fold {
+            Some(_) => button(&format!("g-activity-{key}"), label),
+            None => row(),
+        },
+        &ActivityRow {
+            activity,
+            label,
+            detail,
+            added: counts.0,
+            removed: counts.1,
+            fold,
+            live,
+        },
+        theme,
+    )
+}
+
+fn activity_rows(theme: &Theme) -> El {
+    let line = |key: &str, kind, label: &str, detail: &str, fold: &str| {
+        activity(key, kind, label, detail, ("", ""), fold, false, theme)
+    };
+    group(
+        "Activity row",
+        "One line per tool call. A finished turn and the kickoff fold to one line.",
+        vec![
+            line(
+                "brief",
+                Activity::Brief,
+                "Kickoff from Effort",
+                "Show tax and shipping in the cart summary",
+                ">",
+            ),
+            line(
+                "summary",
+                Activity::Summary,
+                "Worked for 4m",
+                "2 commands, 3 files read",
+                ">",
+            ),
+            line("edit", Activity::Edit, "Edit", "src/checkout/totals.ts", ""),
+            line(
+                "run",
+                Activity::Command,
+                "Run",
+                "pnpm test src/checkout --run",
+                "",
+            ),
+            line(
+                "read",
+                Activity::Read,
+                "Read",
+                "src/checkout/PaymentForm.tsx",
+                "",
+            ),
+            line(
+                "image",
+                Activity::Image,
+                "Viewed",
+                "designs/cart-summary.png, 184 KB",
+                ">",
+            ),
+            line(
+                "image-open",
+                Activity::Image,
+                "Viewed",
+                "screenshot, 96 KB",
+                "v",
+            ),
+            line("search", Activity::Search, "Search", "roundTax", ""),
+        ],
+        theme,
+    )
+}
+
+/// "Chat · turns, questions and menus", example 2: a running turn opened to its steps.
+fn activity_steps(theme: &Theme) -> El {
+    let diff = panel::diff_block(
+        vec![
+            panel::diff_line(None, Change::Removed, "return subtotal + tax;", theme),
+            panel::diff_line(
+                None,
+                Change::Added,
+                "const cents = Math.round(subtotal * 100);",
+                theme,
+            ),
+            panel::diff_line(
+                None,
+                Change::Added,
+                "return (cents + taxCents(cents)) / 100;",
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let steps = col()
+        .pl(tokens::INDENT)
+        .child(activity(
+            "step-thought",
+            Activity::Thinking,
+            "Thought",
+            "Tax is applied before rounding, so…",
+            ("", ""),
+            ">",
+            false,
+            theme,
+        ))
+        .child(activity(
+            "step-read",
+            Activity::Read,
+            "Read",
+            "src/checkout/totals.ts",
+            ("", ""),
+            "",
+            false,
+            theme,
+        ))
+        .child(activity(
+            "step-edit",
+            Activity::Edit,
+            "Edit",
+            "src/checkout/totals.ts",
+            ("+12", "−3"),
+            "v",
+            false,
+            theme,
+        ))
+        .child(diff)
+        .child(activity(
+            "step-edit-tax",
+            Activity::Edit,
+            "Edit",
+            "src/checkout/tax.ts",
+            ("+4", "−1"),
+            ">",
+            false,
+            theme,
+        ))
+        .child(activity(
+            "step-run",
+            Activity::Command,
+            "Run",
+            "pnpm test totals",
+            ("", ""),
+            "",
+            false,
+            theme,
+        ));
+    extra(
+        "steps",
+        "Activity row: a running turn's live line, opened to its steps (States, \"Chat · turns, questions and menus\", 2)",
+        378.0,
+        col()
+            .px(tokens::INDENT)
+            .pt(tokens::GAP)
+            .child(activity(
+                "live",
+                Activity::Edit,
+                "Editing",
+                "totals.ts · 6 steps so far",
+                ("", ""),
+                "v",
+                true,
+                theme,
+            ))
+            .child(steps),
         theme,
     )
 }
@@ -200,7 +410,11 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
             .child(
                 row()
                     .items_start()
-                    .child(column(vec![event_rows(theme)]))
+                    .child(column(vec![
+                        activity_rows(theme),
+                        event_rows(theme),
+                        activity_steps(theme),
+                    ]))
                     .child(column(vec![state_lines(theme)])),
             ),
     ]

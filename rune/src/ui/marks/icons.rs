@@ -163,12 +163,13 @@ outline!(
     "ui-ticket",
     r#"<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 9v6"/>"#
 );
-/// An activity row's "thinking": three small dots.
-pub static THINKING: Icon = Icon {
-    name: "ui-thinking",
-    view: 24.0,
-    body: r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></g>"#,
-};
+// An activity row's "thinking": three small rings, which the stroke closes into dots.
+stroked!(
+    THINKING,
+    "ui-thinking",
+    "2",
+    r#"<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>"#
+);
 
 outline!(
     SEARCH,

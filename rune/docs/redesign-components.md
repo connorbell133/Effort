@@ -94,7 +94,8 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 - [x] **Orchestrator task text**: the paragraph under the Details tab's "Orchestrator" head that
   says what the effort is for. Drawn like a paragraph of the Handoff text, with 8 under it
   where the handoff's has 2: both are `ui/panel/panel_text.rs`.
-- [ ] **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM".
+- **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM". Paper now draws
+  it as an ActivityRow (a summary that does not fold), so there is no component of its own.
 - [x] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary"): a SectionHead
   ("Queued" and how many), then a CheckoutLane per waiting checkout, its idle agent and, where
   its uncommitted work would be, which checkout it waits for.
@@ -377,6 +378,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
+| ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
 
 ## Components
 
@@ -384,10 +386,13 @@ One entry per Paper component, alphabetical.
 
 ### A to C
 
-- [ ] **ActivityRow**: one-line row for a tool call, turn summary, kickoff or thinking.
+- [x] **ActivityRow**: one-line row for a tool call, turn summary, kickoff or thinking.
   - States: icon command, read, image, edit, search, summary, brief, thinking; fold none, closed,
     open; added and removed counts each present or absent; live or not (brighter icon and label).
   - On demand: a folded row opens to tool rows, a picture or a diff; a live row to the steps so far.
+  - A row that folds is one button, chevron and all; a row that does not is not pressable.
+  - Not in Paper: what a row looks like under the pointer (nothing changes), and a live row
+    that does not fold.
 - [ ] **AgentText**: the agent's message as plain text, no bubble. One state.
   - Not in Paper: markdown (headings, lists, links, tables). Rune's current rendering stays.
 - [ ] **AnswerRow**: one selectable answer with its key, label and note.
