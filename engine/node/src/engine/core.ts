@@ -781,6 +781,11 @@ export function statusRecord(records: Bag[]): Bag {
   return at(own) > at(blocked) ? own : blocked;
 }
 const marker = (text: string) => new RegExp("^[\\s•⏺]*" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*(.+)");
+/** A prompt line by its `typing_marker`, and one with text after it. Claude puts a no-break space between the two. */
+export const promptLine = (marker: string) => ({
+  prompt: new RegExp("^(?:" + marker + ")"),
+  typed: new RegExp("^(?:" + marker + ")\\s*(?!\\x1b)\\S"),
+});
 export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
   const locations = new Map<string, Bag>();
   for (const w of list(snapshot.view?.windows)) {
@@ -794,8 +799,7 @@ export function projectBlocks(snapshot: Bag, cfg: Bag = defaults): Bag[] {
   }
   const askMark = marker(cfg.ask_marker ?? defaults.ask_marker);
   const doneMark = marker(cfg.done_marker ?? defaults.done_marker);
-  const prompt = new RegExp(cfg.typing_marker ?? defaults.typing_marker);
-  const submitted = new RegExp((cfg.typing_marker ?? defaults.typing_marker) + " ?\\S");
+  const { prompt, typed: submitted } = promptLine(cfg.typing_marker ?? defaults.typing_marker);
   const chrome: string[] = (cfg.screen_chrome ?? defaults.screen_chrome ?? []).filter((t: unknown): t is string => typeof t === "string" && t !== "");
   return list(snapshot.blocks)
     .filter((raw) => raw.block.creator_name === "com.superlogical.terminal")

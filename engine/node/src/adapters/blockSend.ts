@@ -102,6 +102,8 @@ export function createBlockSender(io: SendIO) {
         // Asked before the work is marked: a thread its server cannot take is typed, which the guard may still refuse.
         if (server && harnessFor(kind) === harnessFor(known.kind) &&
             await server.readiness(homedir(), known.session!).catch(() => null) === "ready") {
+          // A ready server can still reject the turn, which is then typed: a draft refuses it before the work is marked.
+          await io.guard(effort, block, signal);
           await prepare();
           await verifyRecipient();
           signal?.throwIfAborted();

@@ -110,10 +110,10 @@ test("Codex rollout matches the physical checkout when Rex knows it through a sy
 });
 
 test("a DONE marker counts only at a line start, the last wins; an ask stands only while nothing came after it", () => {
-  const screen = (content: string) =>
+  const screen = (content: string, cfg?: Parameters<typeof projectBlocks>[1]) =>
     projectBlocks({
       blocks: [{ block: { block_id: "block:a", label: "a", creator_name: "com.superlogical.terminal" }, screen: { content } }],
-    })[0]!;
+    }, cfg)[0]!;
   const done = "⏺ DONE: first\nsome text DONE: not at line start\n  ⎿  DONE: tool output\n• DONE: /tmp/r.md\n";
   assert.equal(screen(done).screen_done, "/tmp/r.md");
   assert.equal(screen("nothing here").screen_done, "");
@@ -121,6 +121,9 @@ test("a DONE marker counts only at a line start, the last wins; an ask stands on
   const ask = (rest: string) => screen(top + rest).screen_ask;
   const top = "⏺ done with the layout\n  NEEDS YOU: Should I update the checkout and restart\n";
   assert.equal(ask("❯ No: the orchestrator owns that checkout\n⏺ Understood.\n❯ \n"), "", "answered at the prompt");
+  // The default marker holds a no-break space of its own; a user's may be written with a plain one.
+  for (const cfg of [undefined, { typing_marker: "^[❯›]\u0020?" }])
+    assert.equal(screen(top + "❯\u00a0No: leave it\n⏺ Understood.\n❯\u00a0\n", cfg).screen_ask, "", "answered after Claude's no-break space");
   assert.equal(ask("❯ No\n⏺ ok\n  DONE: /tmp/r.md\n❯\n"), "");
   assert.equal(ask("─".repeat(20) + "\n❯\u00a0\n"), "Should I update the checkout and restart");
   assert.ok(ask('❯ Try "fix lint errors"\n'), "the live prompt's suggestion is not a reply");

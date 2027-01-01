@@ -90,6 +90,21 @@ test("Codex's styled prompt tells a draft from an empty prompt and a styled plac
   assert.equal(typingIn(prompt + " half typed", "^\\x1b\\[0m\\x1b\\[1m›\\x1b\\[0m ?"), true);
 });
 
+test("text the harness colours is a draft; only dim text is a placeholder", () => {
+  const marker = "^[❯›] ?";
+  for (const prompt of ["output\n❯\u00a0", "output\n\x1b[0m\x1b[1m›\x1b[0m "]) {
+    for (const sgr of ["1", "36", "94", "38;5;153", "38;2;177;185;249", "38:2::177:185:249", "48;2;2;2;2", "2;22"])
+      assert.equal(typingIn(`${prompt}\x1b[${sgr}m/review\x1b[0m the change\n`, marker), true, sgr);
+    for (const sgr of ["2", "0;2", "2;37", "38;5;244;2"])
+      assert.equal(typingIn(`${prompt}\x1b[${sgr}mAsk anything\x1b[0m\n`, marker), false, sgr);
+    // The cursor sits on the first character of a draft, or is all there is of it.
+    assert.equal(typingIn(prompt + "\x1b[7mh\x1b[0malf typed\n", marker), true);
+    assert.equal(typingIn(prompt + "\x1b[7mh\x1b[0m\n", marker), true);
+  }
+  // A selected row in its marker's colour, redrawn after the marker.
+  assert.equal(typingIn("output\n\x1b[1;36m› \x1b[0m\x1b[36m1. Yes, proceed\x1b[0m\n", marker), false);
+});
+
 test("send refuses over typed text, --queue waits for it to clear, --force sends anyway", async () => {
   const b = { id: "block:1", name: "w" };
   await assert.rejects(sendGuard(b, "", {}, () => true), /unsent text.*--queue.*--force/);
