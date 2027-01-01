@@ -1800,3 +1800,39 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* The Paper redesign (components/next). */
+
+/* The window's backdrop: three soft lights over the page colour. Light and dark set all four colours to the
+   background, so it is flat there. */
+@utility window-backdrop {
+  background-color: var(--color-page);
+  background-image:
+    radial-gradient(circle farthest-corner at 90% 0% in oklab, var(--color-backdrop-warm) 0%, transparent 45%),
+    radial-gradient(circle farthest-corner at 0% 45% in oklab, var(--color-backdrop-cool) 0%, transparent 50%),
+    radial-gradient(circle farthest-corner at 60% 100% in oklab, var(--color-backdrop-deep) 0%, transparent 50%);
+}
+
+/* One frame of a running pixel symbol: each shows for an eighth of the loop, staggered by its animation delay.
+   With reduced motion only the first frame shows, the still dither. */
+@utility pixel-frame {
+  opacity: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: pixel-frame 960ms steps(1, end) infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &[data-frame="0"] {
+      opacity: 1;
+    }
+  }
+}
+
+@keyframes pixel-frame {
+  0% {
+    opacity: 1;
+  }
+  12.5%,
+  100% {
+    opacity: 0;
+  }
+}

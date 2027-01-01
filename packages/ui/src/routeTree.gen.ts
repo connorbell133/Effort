@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ChatRouteImport } from './routes/_chat'
+import { Route as DesignRouteImport } from './routes/design'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
@@ -28,6 +29,11 @@ import { Route as ChatHostEffortBlockRouteImport } from './routes/_chat.$host.$e
 
 const ChatRoute = ChatRouteImport.update({
   id: '/_chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DesignRoute = DesignRouteImport.update({
+  id: '/design',
+  path: '/design',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatIndexRoute = ChatIndexRouteImport.update({
@@ -109,6 +115,7 @@ const ChatHostEffortBlockRoute = ChatHostEffortBlockRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
+  '/design': typeof DesignRoute
   '/new': typeof ChatNewRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
@@ -125,6 +132,7 @@ export interface FileRoutesByFullPath {
   '/$host/$effort/': typeof ChatHostEffortIndexRoute
 }
 export interface FileRoutesByTo {
+  '/design': typeof DesignRoute
   '/new': typeof ChatNewRoute
   '/': typeof ChatIndexRoute
   '/projects/$projectKey': typeof ChatProjectsProjectKeyRoute
@@ -143,6 +151,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_chat': typeof ChatRouteWithChildren
+  '/design': typeof DesignRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/': typeof ChatIndexRoute
@@ -163,6 +172,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/design'
     | '/new'
     | '/settings'
     | '/projects/$projectKey'
@@ -179,6 +189,7 @@ export interface FileRouteTypes {
     | '/$host/$effort/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/design'
     | '/new'
     | '/'
     | '/projects/$projectKey'
@@ -196,6 +207,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_chat'
+    | '/design'
     | '/_chat/new'
     | '/_chat/settings'
     | '/_chat/'
@@ -215,6 +227,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   ChatRoute: typeof ChatRouteWithChildren
+  DesignRoute: typeof DesignRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -224,6 +237,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof ChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/design': {
+      id: '/design'
+      path: '/design'
+      fullPath: '/design'
+      preLoaderRoute: typeof DesignRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_chat/': {
@@ -384,6 +404,7 @@ const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRouteWithChildren,
+  DesignRoute: DesignRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
