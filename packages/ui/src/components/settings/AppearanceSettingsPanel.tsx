@@ -54,8 +54,8 @@ function AppearanceModeTiles() {
   );
 
   return (
-    <div aria-label={gt`Appearance mode`} className="grid w-full grid-cols-3 gap-3" role="group">
-      {(["system", "light", "dark"] as const).map((mode) => {
+    <div aria-label={gt`Appearance mode`} className="grid w-full grid-cols-2 gap-3 sm:grid-cols-4" role="group">
+      {(["system", "light", "dark", "glass"] as const).map((mode) => {
         const isActive = appearanceMode === mode;
         return (
           <button
@@ -64,7 +64,9 @@ function AppearanceModeTiles() {
                 ? gt`Follow the system appearance`
                 : mode === "light"
                   ? gt`Use light mode`
-                  : gt`Use dark mode`
+                  : mode === "dark"
+                    ? gt`Use dark mode`
+                    : gt`Use the glass theme`
             }
             aria-pressed={isActive}
             className={cn(
@@ -85,7 +87,7 @@ function AppearanceModeTiles() {
                 isActive ? "text-foreground" : "text-muted-foreground",
               )}
             >
-              {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : gt`Dark`}
+              {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : mode === "dark" ? gt`Dark` : gt`Glass`}
             </span>
           </button>
         );

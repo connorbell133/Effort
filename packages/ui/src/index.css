@@ -54,6 +54,14 @@
      previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
      thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
+  /* The Paper design's spacing and control sizes, the same in every theme. */
+  --space-gap: 0.5rem;
+  --space-pad: 0.75rem;
+  --space-indent: 1.25rem;
+  --size-row: 1.625rem;
+  --size-control: 1.75rem;
+  /* Paper's --font-ui is system-ui; here it follows the interface font picked in Settings. */
+  --font-ui: var(--font-sans);
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
@@ -117,6 +125,49 @@
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* The Paper design's colours, under Paper's names (docs/paper-design-map.md). Paper's --color-accent is
+   --color-needs-you here: the app's --color-accent is a hover fill. These are the light values, black at the
+   alphas Paper gives white; the dark and glass values are set with the other theme variables below.
+   static: every token is emitted, used yet or not, so the theme blocks below always override a declared value. */
+@theme static {
+  --color-page: var(--background);
+  --color-backdrop-warm: var(--background);
+  --color-backdrop-cool: var(--background);
+  --color-backdrop-deep: var(--background);
+  --color-surface: var(--background);
+  --color-chat-tint: transparent;
+  --color-raised: #00000017;
+  --color-active: var(--color-raised);
+  --color-hover: #0000000d;
+  --color-line: #0000001f;
+  --color-field-line: #0000006b;
+  --color-field: #0000000d;
+  --color-shadow: #00000029;
+  --color-text: #000000f0;
+  --color-body: #000000b8;
+  --color-quiet: #000000a3;
+  --color-mark: #0000008c;
+  --color-idle: #0000006b;
+  --color-unlit: #00000038;
+  --color-needs-you: var(--color-amber-700);
+  --color-failed: var(--color-red-700);
+  --color-done: var(--color-emerald-700);
+  --color-merged: var(--color-violet-600);
+  --color-button: #000000e6;
+  --color-button-text: var(--background);
+  /* Paper's type steps (12, 13, 14, 15, 16 px), named for where they are used. Registered with tailwind-merge
+     in lib/utils.ts so cn() treats them as font sizes. */
+  --text-fact: 0.75rem;
+  --text-menu: 0.8125rem;
+  --text-row: 0.875rem;
+  --text-effort: 0.9375rem;
+  --text-title: 1rem;
+  /* Paper's radii that the app's scale lacks: rows (6px), cards and menus (10px), the window (22px). */
+  --radius-row: 0.375rem;
+  --radius-card: 0.625rem;
+  --radius-panel: 1.375rem;
 }
 
 @theme inline {
@@ -777,8 +828,27 @@
   --terminal-cursor: rgb(38 56 78);
   --terminal-selection-background: rgb(37 63 99 / 20%);
 
-  &:is(:root.dark, [data-theme-preview="dark"]) {
+  /* The glass theme is the dark theme with its own surfaces: its root carries both classes. */
+  &:is(:root.dark, [data-theme-preview="dark"], [data-theme-preview="glass"]) {
     color-scheme: dark;
+    /* Paper's values, which are white at fixed alphas, over this theme's greys. */
+    --color-raised: #ffffff17;
+    --color-hover: #ffffff0d;
+    --color-line: #ffffff1f;
+    --color-field-line: #ffffff6b;
+    --color-field: #00000040;
+    --color-shadow: #00000066;
+    --color-text: #fffffff0;
+    --color-body: #ffffffb8;
+    --color-quiet: #ffffffa3;
+    --color-mark: #ffffff8c;
+    --color-idle: #ffffff6b;
+    --color-unlit: #ffffff38;
+    --color-needs-you: #ffc857;
+    --color-failed: #ff8478;
+    --color-done: #5fb98c;
+    --color-merged: #b79cff;
+    --color-button: #ffffffe6;
     --background: #171717;
     --surface-raised: var(--card);
     --foreground: #f5f5f5;
@@ -812,6 +882,28 @@
     --sidebar-row-selected: color-mix(in srgb, var(--foreground) 7%, transparent);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
+  }
+
+  &:is(:root.glass, [data-theme-preview="glass"]) {
+    --color-page: #3a2f33;
+    --color-backdrop-warm: #8c5f42;
+    --color-backdrop-cool: #6e4f86;
+    --color-backdrop-deep: #3d5263;
+    --color-surface: #1e1a1ccc;
+    --color-chat-tint: #00000014;
+    --color-button-text: #1e1a1c;
+    /* The app's own variables, so parts not yet rebuilt on the tokens above match them. Solid until the window
+       draws the backdrop behind the glass. */
+    --background: #1e1a1c;
+    --foreground: var(--color-text);
+    --card: #2b2528;
+    --border: #393537;
+    --muted-foreground: #aeacad;
+    --input: var(--color-line);
+    --sidebar: #1e1a1c;
+    --sidebar-row-hover: var(--color-hover);
+    --sidebar-row-active: var(--color-active);
+    --sidebar-row-selected: var(--color-active);
   }
 }
 

@@ -5,7 +5,7 @@ function ThemeWireframePane({
   appearance,
   clip,
 }: {
-  appearance: ThemeAppearance;
+  appearance: ThemeAppearance | "glass";
   clip?: "left" | "right" | undefined;
 }) {
   const line = "rgb(127 127 127 / 0.25)";
@@ -111,7 +111,7 @@ export function ThemeWireframe({
   panes,
 }: {
   className?: string;
-  panes: ReadonlyArray<{ appearance: ThemeAppearance; clip?: "left" | "right" }>;
+  panes: ReadonlyArray<{ appearance: ThemeAppearance | "glass"; clip?: "left" | "right" }>;
 }) {
   return (
     <span

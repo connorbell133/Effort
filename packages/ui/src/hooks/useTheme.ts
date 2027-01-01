@@ -1,10 +1,11 @@
 // Ported from t3code apps/web/src/hooks/useTheme.ts: theme palettes, halves, custom themes, previews,
 // browser theme-color and desktop theme sync are dropped. It keeps the appearance mode (system, light,
-// dark) in localStorage and toggles the `dark` class with transitions suppressed.
+// dark, glass) in localStorage and toggles the `dark` class with transitions suppressed. Glass is the dark
+// theme with the `glass` class beside it (index.css).
 import { useSyncExternalStore } from "react";
 
 export type ThemeAppearance = "light" | "dark";
-export type ThemePreferenceMode = ThemeAppearance | "system";
+export type ThemePreferenceMode = ThemeAppearance | "system" | "glass";
 
 const STORAGE_KEY = "rex-effort:theme-appearance-mode";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
@@ -22,7 +23,7 @@ function getSystemDark() {
 }
 
 function isThemePreferenceMode(value: string | null): value is ThemePreferenceMode {
-  return value === "system" || value === "light" || value === "dark";
+  return value === "system" || value === "light" || value === "dark" || value === "glass";
 }
 
 export function readAppearanceModePreference(): ThemePreferenceMode {
@@ -36,13 +37,15 @@ export function readAppearanceModePreference(): ThemePreferenceMode {
 
 function resolve(appearanceMode: ThemePreferenceMode): ThemeAppearance {
   if (appearanceMode === "system") return getSystemDark() ? "dark" : "light";
-  return appearanceMode;
+  return appearanceMode === "glass" ? "dark" : appearanceMode;
 }
 
 function applyTheme({ suppressTransitions = false } = {}) {
-  const resolvedAppearance = resolve(readAppearanceModePreference());
+  const mode = readAppearanceModePreference();
+  const resolvedAppearance = resolve(mode);
   if (suppressTransitions) document.documentElement.classList.add("no-transitions");
   document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
+  document.documentElement.classList.toggle("glass", mode === "glass");
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
     void document.documentElement.offsetHeight;
