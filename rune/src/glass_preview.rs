@@ -42,6 +42,8 @@ pub struct Preview {
     replying: bool,
     /// The right panel's drawing to show in place of the sidebar.
     panel: Option<crate::glass_panel_preview::Scene>,
+    /// What is typed into that drawing's fields.
+    pub(crate) fields: crate::glass_panel_preview::Fields,
 }
 
 impl Default for Preview {
@@ -58,6 +60,7 @@ impl Default for Preview {
             reply: TextEdit::default(),
             replying: false,
             panel: None,
+            fields: Default::default(),
         }
     }
 }
@@ -854,7 +857,7 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
 
 pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
     if let Some(scene) = p.panel {
-        return crate::glass_panel_preview::view(scene, cx);
+        return crate::glass_panel_preview::view(scene, &p.fields, cx);
     }
     let theme = Theme::glass();
     let (width, height) = cx.window_size();

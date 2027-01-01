@@ -434,6 +434,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_panel_preview::Scene::EffortWork,
                 ))
             }),
+            ("glass-panel-effort-notes", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::EffortNotes,
+                ))
+            }),
             ("glass-foundations", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(
                     glass_gallery::Page::Foundations,

@@ -1,4 +1,4 @@
-use rune::{El, row, text};
+use rune::{El, col, row, text};
 
 use crate::ui::tokens::{self, Theme};
 
@@ -20,7 +20,11 @@ pub fn task_text(words: &str, theme: &Theme) -> El {
     paragraph(words, tokens::GAP, theme)
 }
 
-/// One paragraph of an effort's handoff, under the Notes tab's "Handoff" head.
-pub fn handoff_text(words: &str, theme: &Theme) -> El {
-    paragraph(words, 2.0, theme)
+/// An effort's handoff, a paragraph at a time, under the Notes tab's "Handoff" head.
+pub fn handoff_text(paragraphs: &[&str], theme: &Theme) -> El {
+    // Paper's paragraphs start 64.5 apart where three lines and their padding make 64.
+    const BETWEEN: f32 = 0.5;
+    col()
+        .gap(BETWEEN)
+        .children(paragraphs.iter().map(|words| paragraph(words, 2.0, theme)))
 }

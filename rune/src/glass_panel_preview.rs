@@ -3,11 +3,13 @@
 //! Nothing here is connected: a press does nothing. This file is scaffolding and goes when the
 //! real panel is rebuilt from `ui/panel/tabs`.
 
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text, text_input};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
-use crate::ui::panel::tabs::{self, ChangedFile, Changes, Checkouts, EffortDetails, Lane};
+use crate::ui::panel::tabs::{
+    self, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
+};
 use crate::ui::panel::{
     self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, Tab, Verdict, WorkRow,
     WorkTone,
@@ -32,6 +34,24 @@ pub enum Scene {
     EffortCheckouts,
     /// "Panel · orchestrator tabs", "Right panel · Work".
     EffortWork,
+    /// "Panel · orchestrator tabs", "Right panel · Notes and handoff".
+    EffortNotes,
+}
+
+/// What is typed into the drawings' fields.
+#[derive(Default)]
+pub struct Fields {
+    note: TextEdit,
+}
+
+/// A sample text field bound to one of the preview's texts.
+fn field(edit: &TextEdit, key: &str, name: &str, pick: fn(&mut Fields) -> &mut TextEdit) -> El {
+    text_input(edit, tokens::MENU)
+        .key(format!("glass-panel-{key}"))
+        .role("textbox")
+        .label(name.to_owned())
+        .description("Not connected in this preview.")
+        .on_edit_opt(move |s: &mut Shell| s.glass.as_mut().map(|p| pick(&mut p.fields)))
 }
 
 /// A sample button: everything a control needs, and a press that does nothing.
@@ -269,6 +289,32 @@ fn effort_details(theme: &Theme) -> Vec<El> {
     )
 }
 
+fn effort_notes(fields: &Fields, theme: &Theme) -> Vec<El> {
+    tabs::notes(
+        Notes {
+            field: field(&fields.note, "note", "Add a note", |f| &mut f.note),
+            notes: vec![
+                (
+                    "2:40 PM",
+                    "Keep the old summary behind checkout_v2 until Friday.",
+                ),
+                ("11:05 AM", "Gift cards wait on the store credit API."),
+            ],
+            handoff: Some(Handoff {
+                written: "Written 3:10 PM",
+                paragraphs: vec![
+                    "The payment form is rebuilt and ready to merge (#126). The cart summary is \
+                     in review (#131). Promo codes has 3 failing tests.",
+                    "Open question: store credit now or wait for the API.",
+                ],
+                copy: button("handoff-copy", "Copy the handoff"),
+                rewrite: button("handoff-rewrite", "Rewrite the handoff"),
+            }),
+        },
+        theme,
+    )
+}
+
 fn effort_work(theme: &Theme) -> Vec<El> {
     // A pull request's row: its title, linked ticket, number, status and tone. The one that
     // needs you has a button.
@@ -369,7 +415,7 @@ fn verdicts(theme: &Theme) -> El {
         .children(panels)
 }
 
-pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
+pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
     const DETAILS: [(&str, &str); 1] = [("Details", "")];
@@ -403,6 +449,7 @@ pub fn view(scene: Scene, cx: &mut Cx<Shell>) -> El {
         Scene::EffortDetails => (effort_tabs("Details", &theme), effort_details(&theme)),
         Scene::EffortCheckouts => (effort_tabs("Checkouts", &theme), effort_checkouts(&theme)),
         Scene::EffortWork => (effort_tabs("Work", &theme), effort_work(&theme)),
+        Scene::EffortNotes => (effort_tabs("Notes", &theme), effort_notes(fields, &theme)),
     };
     let lines = std::iter::once(strip).chain(lines).collect();
     el().key("glass-panel-preview")
@@ -435,6 +482,7 @@ mod tests {
             (Scene::EffortDetails, 320.5),
             (Scene::EffortCheckouts, 252.5),
             (Scene::EffortWork, 292.0),
+            (Scene::EffortNotes, 305.0),
         ] {
             let mut rt = window_sized((404.0, 700.0));
             rt.update(|s, _| s.glass = Some(Preview::panel(scene)));

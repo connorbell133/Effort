@@ -1657,12 +1657,11 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                         theme,
                     ),
                     panel::handoff_text(
-                        "The payment form is rebuilt and ready to merge (#126). The cart summary \
-                         is in review (#131). Promo codes has 3 failing tests.",
-                        theme,
-                    ),
-                    panel::handoff_text(
-                        "Open question: store credit now or wait for the API.",
+                        &[
+                            "The payment form is rebuilt and ready to merge (#126). The cart \
+                             summary is in review (#131). Promo codes has 3 failing tests.",
+                            "Open question: store credit now or wait for the API.",
+                        ],
                         theme,
                     ),
                 ],

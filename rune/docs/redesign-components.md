@@ -237,8 +237,12 @@ Orchestrator panel:
   - Not in Paper: an effort with no ticket or no pull requests. The stale line ("GitHub did not
     answer", "Data is 40m old", "Try again") is drawn as a SectionHead on "Panel and chat · where
     the dashboard's parts went" and is not assembled here.
-- [ ] **Orchestrator Notes**: waits for the Handoff text. The rest is ticked: the note field (8
-  above and below it, inset 12), two NoteRows and a SectionHead with "Copy · Rewrite".
+- [x] **Orchestrator Notes**: the note field (8 above and below it, inset 12), a NoteRow per
+  note, then a SectionHead with "Copy · Rewrite" and the Handoff text.
+  - Paper's handoff paragraphs start 64.5 apart where three lines and their padding make 64,
+    so Rune puts half a point between paragraphs. Every line then sits half a point above
+    Paper's, the same for all of them.
+  - Not in Paper: an effort with no notes or no handoff.
 
 ## Where Paper disagrees with itself
 
@@ -335,6 +339,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
+| Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 
 ## Components

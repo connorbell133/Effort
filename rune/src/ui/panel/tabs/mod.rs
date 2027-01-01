@@ -4,9 +4,11 @@
 mod changes;
 mod checkouts;
 mod effort_details;
+mod notes;
 mod work;
 
 pub use changes::{ChangedFile, Changes, changes};
 pub use checkouts::{Checkouts, Lane, checkouts};
 pub use effort_details::{EffortDetails, effort_details};
+pub use notes::{Handoff, Notes, notes};
 pub use work::work;
