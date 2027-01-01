@@ -231,6 +231,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | DiffLine | Components · panel, "Diff line", all three lines at the same offsets; plain on Components · chat, "Diff block" | glass-panel |
 | DiffBlock | Components · chat, "Diff block", same width, height and lines | glass-panel |
 | VerdictBar | Components · panel, "Verdict bar", all six bars at the same offsets | glass-panel |
+| LaneAgent | States, "Panel · orchestrator tabs", Checkouts, symbol alone; named on Archive, "Not chosen · dashboard option A" (its only drawing with names) | glass-panel |
+| CheckoutLane | States, "Panel · orchestrator tabs", Checkouts, all five lanes at the same offsets; queued lanes on States, "Panel and chat · where the dashboard's parts went" | glass-panel |
 
 ## Components
 
@@ -274,10 +276,12 @@ One entry per Paper component, alphabetical.
 - [ ] **ChatTopBar**: effort / block name with the terminal and panel toggles.
   - States: with effort or without (Team lead); machine name present or absent; terminal button
     shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
-- [ ] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
+- [x] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
   - States: fork line or main-checkout mark; finished or not; agents, trouble word, changes and
     number each present or absent; pull request none, open, failed, ready, merged.
   - Uses: PullRequestMark, LaneAgent.
+  - Finished, and a failed or merged pull request, are built from the component's code only: no
+    Paper drawing shows them. The lane is not pressable: Paper gives it a radius but no press.
 - [ ] **CodeBlock**: code or shell output.
   - States: with the language header and copy button, or without (a shell's screen).
   - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code.
@@ -334,9 +338,11 @@ One entry per Paper component, alphabetical.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
 - [x] **JumpToLatest**: a pill that jumps to the newest message. One state.
-- [ ] **LaneAgent**: the block working in a checkout.
+- [x] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
   - Uses: PixelSymbol.
+  - Paper draws asks, running, unseen and idle here; failed and waiting are the same symbol the
+    sidebar row draws.
 - [x] **Menu**: the popup menu container.
   - States: width. Holds MenuItem, MenuDivider, MenuCaption.
 - [x] **MenuCaption**: a section heading in a menu. One state.

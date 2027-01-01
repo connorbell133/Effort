@@ -1462,6 +1462,51 @@ fn panel_page(theme: &Theme) -> Vec<El> {
             theme,
         )
     };
+    // A checkout lane: its branch, the agents in it (a name where Paper shows one), then what
+    // is wrong, its uncommitted work and its pull request with its number.
+    type Agents<'a> = &'a [(Option<&'a str>, PixelStatus)];
+    let lane = |key: &str,
+                branch: &str,
+                agents: Agents,
+                trouble: &str,
+                changes: &str,
+                pull_request: Option<(PullRequest, &str)>| {
+        let agents = agents.iter().enumerate().map(|(at, &(name, status))| {
+            panel::lane_agent(
+                row()
+                    .key(format!("g-lane-{key}-{branch}-{at}"))
+                    .role("img")
+                    .label(format!("{}, {status:?}", name.unwrap_or(branch))),
+                name,
+                status,
+                theme,
+            )
+        });
+        panel::checkout_lane(
+            &panel::CheckoutLane {
+                branch,
+                fork: branch != "main",
+                changes: (!changes.is_empty()).then_some(changes),
+                pull_request: pull_request.map(|(state, _)| state),
+                number: pull_request.map(|(_, number)| number),
+                trouble: (!trouble.is_empty()).then_some(trouble),
+                finished: key == "finished",
+            },
+            agents.collect(),
+            theme,
+        )
+    };
+    let checkouts_head = |key: &str| {
+        panel::section_head(
+            "5 checkouts",
+            "1 needs a look",
+            vec![(
+                button(&format!("g-lanes-{key}-finished"), "Show finished"),
+                "Show finished (2)",
+            )],
+            theme,
+        )
+    };
     let verdict = |state: panel::Verdict| {
         panel::verdict_bar(
             state,
@@ -1647,7 +1692,43 @@ fn panel_page(theme: &Theme) -> Vec<El> {
         column(vec![
             pane(
                 "Right panel · Checkouts",
-                vec![tabs("checkouts", &EFFORT_TABS, "Checkouts", false)],
+                vec![
+                    tabs("checkouts", &EFFORT_TABS, "Checkouts", false),
+                    checkouts_head("all"),
+                    lane("all", "main", &[], "", "", None),
+                    lane(
+                        "all",
+                        "checkout-redesign",
+                        &[(None, PixelStatus::Asks)],
+                        "",
+                        "",
+                        None,
+                    ),
+                    lane(
+                        "all",
+                        "cart-summary",
+                        &[(None, PixelStatus::Running)],
+                        "",
+                        "3 uncommitted",
+                        Some((PullRequest::Open, "#131")),
+                    ),
+                    lane(
+                        "all",
+                        "gift-cards",
+                        &[(None, PixelStatus::Asks), (None, PixelStatus::Running)],
+                        "Two writers",
+                        "7 uncommitted",
+                        None,
+                    ),
+                    lane(
+                        "all",
+                        "payment-form",
+                        &[(None, PixelStatus::Unseen)],
+                        "",
+                        "",
+                        Some((PullRequest::Ready, "#126")),
+                    ),
+                ],
             ),
             pane(
                 "Right panel · Work",
@@ -1691,6 +1772,91 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                     ),
                 ],
             ),
+            pane(
+                "Right panel · Checkouts, with queued bursts",
+                vec![
+                    tabs("queued", &EFFORT_TABS, "Checkouts", false),
+                    checkouts_head("queued"),
+                    lane("queued", "main", &[], "", "", None),
+                    lane(
+                        "queued",
+                        "cart-summary",
+                        &[(None, PixelStatus::Running)],
+                        "",
+                        "3 uncommitted",
+                        Some((PullRequest::Open, "#131")),
+                    ),
+                    lane(
+                        "queued",
+                        "payment-form",
+                        &[(None, PixelStatus::Unseen)],
+                        "",
+                        "",
+                        Some((PullRequest::Ready, "#126")),
+                    ),
+                    panel::section_head("Queued", "2", vec![], theme),
+                    lane(
+                        "queued",
+                        "totals-rounding",
+                        &[(None, PixelStatus::Idle)],
+                        "",
+                        "After cart-summary",
+                        None,
+                    ),
+                    lane(
+                        "queued",
+                        "confirmation-page",
+                        &[(None, PixelStatus::Idle)],
+                        "",
+                        "After totals-rounding",
+                        None,
+                    ),
+                ],
+            ),
+            // As wide as Paper's archived dashboard draws them, the only place agents are named.
+            col()
+                .w(702.0)
+                .child(
+                    text("Checkout lane · agents named; finished, failed, merged (not in Paper)")
+                        .font(tokens::MENU)
+                        .color(theme.text)
+                        .pb(tokens::GAP),
+                )
+                .child(lane(
+                    "named",
+                    "gift-cards",
+                    &[
+                        (Some("gift-cards"), PixelStatus::Asks),
+                        (Some("gift-cards-tests"), PixelStatus::Running),
+                    ],
+                    "Two writers",
+                    "7 uncommitted",
+                    None,
+                ))
+                .child(lane(
+                    "named",
+                    "payment-form",
+                    &[(Some("payment-form"), PixelStatus::Running)],
+                    "",
+                    "3 uncommitted",
+                    Some((PullRequest::Open, "#131")),
+                ))
+                .child(lane(
+                    "finished",
+                    "promo-codes",
+                    &[(Some("promo-codes"), PixelStatus::Failed)],
+                    "",
+                    "",
+                    Some((PullRequest::Failed, "#129")),
+                ))
+                .child(lane(
+                    "finished",
+                    "order-totals",
+                    &[],
+                    "",
+                    "",
+                    Some((PullRequest::Merged, "#119")),
+                )),
             // As wide as Paper draws it on the chat sheet, under an opened Edit row.
             col()
                 .gap(tokens::GAP)
