@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { actions, findBlock, loadState, rawBlocks, rex, run, effortSessionId, sessions, successor, type Bag } from "./core.ts";
+import { actions, findBlock, loadState, promptLine, rawBlocks, rex, run, effortSessionId, sessions, successor, type Bag } from "./core.ts";
 import { worded } from "./audience.ts";
 import { fill } from "./burst.ts";
 import type { Until } from "../shared/signalProtocol.ts";
@@ -13,9 +13,35 @@ export { untils, type Until } from "../shared/signalProtocol.ts";
 /** Terminal escape sequences: CSI (colours are the ones ending in m) and OSC. */
 const ESCAPE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
 
-/** Whether the last prompt line of a VT capture holds typed text (a placeholder is styled, typed text is not). */
+type Style = { bold?: boolean; dim?: boolean; inverse?: boolean; color?: string };
+/** The style after a colour code's parameters (`0;2`, `38;5;244`). */
+function restyle(style: Style, sgr: string): Style {
+  const codes = sgr.split(";");
+  let next = { ...style };
+  for (let i = 0; i < codes.length; i++) {
+    const code = codes[i]!,
+      n = parseInt(code) || 0;
+    if (n === 0) next = {};
+    else if (n === 1) next.bold = true;
+    else if (n === 2) next.dim = true;
+    else if (n === 7) next.inverse = true;
+    else if (n === 22) next.bold = next.dim = false;
+    else if (n === 27) next.inverse = false;
+    else if (n === 39) next.color = undefined;
+    else if ((n >= 30 && n <= 37) || (n >= 90 && n <= 97)) next.color = code;
+    else if (n === 38 || n === 48 || n === 58) {
+      // An extended colour's own numbers are not codes: the 2 in 38;2;r;g;b is not dim.
+      const end = code.includes(":") ? i : i + (codes[i + 1] === "5" ? 2 : 4);
+      if (n === 38) next.color = codes.slice(i, end + 1).join(";");
+      i = end;
+    }
+  }
+  return next;
+}
+
+/** Whether the last prompt line of a VT capture holds typed text, in any style but a placeholder's dim. */
 export function typingIn(vt: string, marker: string): boolean {
-  const prefix = new RegExp("^(?:" + marker + ")");
+  const { prompt: prefix, typed } = promptLine(marker);
   const line = vt
     .trimEnd()
     .split(/\r?\n/)
@@ -24,18 +50,23 @@ export function typingIn(vt: string, marker: string): boolean {
     .filter((s) => prefix.test(s) || prefix.test(s.replace(ESCAPE, "")))
     .at(-1);
   if (!line) return false;
-  const typed = new RegExp("^(?:" + marker + ")\\s*(?!\\x1b)\\S");
   if (typed.test(line)) return true;
-  const start = typed.exec(line.replace(ESCAPE, ""));
+  const plain = line.replace(ESCAPE, "");
+  const start = typed.exec(plain);
   if (!start) return false;
-  let left = start[0].length,
-    styled = false;
+  const styles: Style[] = [];
+  let style: Style = {};
   for (const [token] of line.matchAll(new RegExp(ESCAPE.source + "|[^]", "g"))) {
-    if (token.length === 1) {
-      if (!--left) break;
-    } else if (/^\x1b\[[\d;:]*m$/.test(token)) styled = !/^\x1b\[0*m$/.test(token);
+    if (token.length === 1) styles.push(style);
+    else if (/^\x1b\[[\d;:]*m$/.test(token)) style = restyle(style, token.slice(2, -1));
   }
-  return !styled;
+  const first = start[0].length - 1,
+    mark = styles[prefix.exec(plain)![0].trimEnd().length - 1] ?? {},
+    text = styles[first]!;
+  // A dialog's selected row keeps its marker's style: nobody typed it.
+  if (text === mark ? Object.values(mark).some(Boolean) : text.color && text.color === mark.color) return false;
+  // The cursor is drawn over the first character, so the next one has the text's own style.
+  return !(text.inverse ? styles[first + 1] ?? text : text).dim;
 }
 export function typing(id: string, marker: string): boolean {
   return typingIn(rex("block", "capture", "-b", id, "--format=vt", "--trim"), marker);
