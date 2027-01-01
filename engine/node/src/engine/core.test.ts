@@ -121,6 +121,7 @@ test("a DONE marker counts only at a line start, the last wins; an ask stands on
   const ask = (rest: string) => screen(top + rest).screen_ask;
   const top = "⏺ done with the layout\n  NEEDS YOU: Should I update the checkout and restart\n";
   assert.equal(ask("❯ No: the orchestrator owns that checkout\n⏺ Understood.\n❯ \n"), "", "answered at the prompt");
+  assert.equal(ask("❯\u00a0No: leave it\n⏺ Understood.\n❯\u00a0\n"), "", "answered after Claude's no-break space");
   assert.equal(ask("❯ No\n⏺ ok\n  DONE: /tmp/r.md\n❯\n"), "");
   assert.equal(ask("─".repeat(20) + "\n❯\u00a0\n"), "Should I update the checkout and restart");
   assert.ok(ask('❯ Try "fix lint errors"\n'), "the live prompt's suggestion is not a reply");
