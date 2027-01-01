@@ -202,7 +202,8 @@ Panel:
 - [x] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
   running, then try again." "Try again".
 - [x] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
-  looks at file names and folders." "Clear filter".
+  looks at file names and folders." "Clear filter". Rune keeps the filter field above the
+  message, which Paper does not draw: see "Decided by the user".
 - [ ] Stale data: "GitHub did not answer" "Data is 40m old" "Try again".
 - [x] Shell details; a just-started burst (Task and Setup only).
 - [ ] No changes ("None").
@@ -241,7 +242,7 @@ Burst panel:
   it is open, 6 above them and 10 below.
   - States: files; the filter field open (the field under the summary, which loses its
     hairline, then the matches 6 under it); a filter that matches nothing (the summary
-    without its counts, then a PanelMessage); the more menu open.
+    without its counts, the field, then a PanelMessage); the more menu open.
   - The field is as wide as the panel's inside, 12 wider each side than the lines around it,
     as Paper draws it.
 - [x] **Burst Report**: the Report body, then the VerdictBar.
@@ -297,7 +298,8 @@ Settle each from the newer drawing (Screens and States over the Components sheet
   apart.
 - MenuItem's radius is 5, between the row (6) and small (4) tokens.
 - Changes with its filter on: "Filter open" draws the filter field under the summary; "Changes
-  with a filter that matches nothing" has the filter on and no field. Rune follows each drawing.
+  with a filter that matches nothing" has the filter on and no field. The maintainer decided
+  the field shows in both.
 - The Reject reason form is drawn alone in a panel, with no report above it and no verdict line,
   so where it goes in the Report tab is not drawn.
 - TaskBlock has a code state that no screen uses: the shell's Details draws the same look from
@@ -317,6 +319,9 @@ here, also where it differs from a drawing.
 
 - Filter field width: the Changes filter field stays as Paper draws it, as wide as the panel's
   lines, so the text in it starts in line with the text above and below it.
+- A filter that matches nothing: the filter field stays above the "No changed file matches"
+  message, so the filter can be changed where it was typed. This differs from Paper, whose
+  drawing of that state has no field: Rune's panel is 32 taller than the drawing, 380 by 242.
 - A tall single picture: one picture alone is never taller than 60% of the chat that shows.
   Not built yet: it is built when the real chat is wired, because it needs that height.
 
@@ -393,7 +398,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel, glass-panel-burst-verdicts |
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point but the pull request's second line, a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
-| Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210; "Panel · Changes, filter and more menu", "Filter open", 380 by 229, and "More menu open", 380 by 267, all to the point | glass-panel-burst-changes, glass-panel-burst-changes-no-match, glass-panel-burst-changes-filter, glass-panel-burst-changes-more |
+| Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 and the field's 32, which Paper leaves out; "Panel · Changes, filter and more menu", "Filter open", 380 by 229, and "More menu open", 380 by 267, all to the point | glass-panel-burst-changes, glass-panel-burst-changes-no-match, glass-panel-burst-changes-filter, glass-panel-burst-changes-more |
 | Changes more menu | States, "Panel · Changes, filter and more menu", "More menu open", 200 by 117, 78 under the panel's top and 16 in from its right edge, to the point | glass-panel-burst-changes-more, glass-overlays |
 | Burst Report | States, "Panel · Report", 380 by 648.5, every line within half a point | glass-panel-burst-report |
 | Shell Details | States, "Panel · other states", "Details for a shell", 380 by 281, every line to the point | glass-panel-shell-details |

@@ -37,6 +37,8 @@ pub struct Gallery {
     note: TextEdit,
     reason: TextEdit,
     filter: TextEdit,
+    /// A filter that matches no file.
+    no_match: TextEdit,
     /// The chat page's composers: one empty, and one for each draft Paper draws.
     pub(crate) message: TextEdit,
     pub(crate) draft: TextEdit,
@@ -55,6 +57,7 @@ impl Gallery {
             note: TextEdit::default(),
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
             filter: TextEdit::new("totals"),
+            no_match: TextEdit::new("README"),
             message: TextEdit::default(),
             draft: TextEdit::new("Keep the old summary behind checkout_v2"),
             slash: TextEdit::new("/"),
@@ -1997,7 +2000,14 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                     None,
                     vec![],
                     (
-                        None,
+                        // Not in Paper's drawing: the maintainer decided the field stays.
+                        Some((
+                            field(&g.no_match, "g-changes-none-field", "Filter files", |g| {
+                                &mut g.no_match
+                            }),
+                            "Filter files",
+                            button("g-changes-none-clear", "Clear filter"),
+                        )),
                         Some(panel::panel_message(
                             "No changed file matches “README”",
                             "The filter looks at file names and folders.",

@@ -25,7 +25,8 @@ pub struct Changes<'a> {
     /// that clears it.
     pub field: Option<(El, &'a str, El)>,
     pub files: Vec<ChangedFile<'a>>,
-    /// A panel message after the files, for a filter that matches none of them.
+    /// A panel message after the files, for a filter that matches none of them. The field
+    /// stays above it, so the filter can be changed where it was typed.
     pub message: Option<El>,
 }
 
@@ -53,7 +54,7 @@ pub fn changes(parts: Changes, theme: &Theme) -> Vec<El> {
             files.push(col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children(diff));
         }
     }
-    if filtering {
+    if filtering && !files.is_empty() {
         // The matches sit 6 under the field.
         lines.push(col().pt(tokens::HALF_PAD).children(files));
     } else {

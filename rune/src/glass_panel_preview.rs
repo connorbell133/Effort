@@ -66,6 +66,8 @@ pub struct Fields {
     note: TextEdit,
     reason: TextEdit,
     filter: TextEdit,
+    /// A filter that matches no file.
+    no_match: TextEdit,
 }
 
 impl Default for Fields {
@@ -74,6 +76,7 @@ impl Default for Fields {
             note: TextEdit::default(),
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
             filter: TextEdit::new("totals"),
+            no_match: TextEdit::new("README"),
         }
     }
 }
@@ -330,7 +333,8 @@ fn burst_report(theme: &Theme) -> Vec<El> {
     )
 }
 
-fn burst_changes_no_match(theme: &Theme) -> Vec<El> {
+/// Paper's drawing has no filter field; the maintainer decided it stays above the message.
+fn burst_changes_no_match(fields: &Fields, theme: &Theme) -> Vec<El> {
     tabs::changes(
         Changes {
             summary: ChangesSummary {
@@ -343,7 +347,13 @@ fn burst_changes_no_match(theme: &Theme) -> Vec<El> {
             },
             filter: button("filter", "Filter files"),
             more: None,
-            field: None,
+            field: Some((
+                field(&fields.no_match, "no-match-field", "Filter files", |f| {
+                    &mut f.no_match
+                }),
+                "Filter files",
+                button("no-match-clear", "Clear filter"),
+            )),
             files: vec![],
             message: Some(panel::panel_message(
                 "No changed file matches “README”",
@@ -741,7 +751,7 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
         Scene::BurstReport => (strip(&REPORT, "Report", true, &theme), burst_report(&theme)),
         Scene::BurstChangesNoMatch => (
             strip(&CHANGES, "Changes", true, &theme),
-            burst_changes_no_match(&theme),
+            burst_changes_no_match(fields, &theme),
         ),
         Scene::EffortDetails => (effort_tabs("Details", &theme), effort_details(&theme)),
         Scene::EffortCheckouts => (
@@ -841,7 +851,8 @@ mod tests {
             (Scene::BurstDetailsMerged, 302.0),
             (Scene::BurstChanges, 427.0),
             (Scene::BurstReport, 648.5),
-            (Scene::BurstChangesNoMatch, 210.0),
+            // Paper's 210 and the filter field, which the maintainer decided stays.
+            (Scene::BurstChangesNoMatch, 210.0 + tokens::BAR_H),
             (Scene::BurstChangesFilter, 229.0),
             (Scene::BurstChangesMore, 267.0),
             (Scene::BurstDetailsFailed, 166.0),
