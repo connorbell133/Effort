@@ -12,7 +12,7 @@ mod zone_label;
 
 pub use ask_card::ask_card;
 pub use fold_line::{Fold, fold_line};
-pub use footer_bar::footer_bar;
+pub use footer_bar::{Usage, footer_bar};
 pub use glass_sidebar::{Sidebar, sidebar};
 pub use health_line::health_line;
 pub use note_line::note_line;

@@ -459,6 +459,7 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
                 theme,
             ),
         ],
+        false,
         theme,
     ));
     for effort in EFFORTS.iter().filter(|effort| matches(effort)) {
@@ -522,6 +523,17 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
             )
             .on_press(on(|_| {})),
         ),
+        Some(sidebar::Usage {
+            button: button(
+                "glass-usage".into(),
+                "Usage".into(),
+                "Shows how much of each plan's limit is used. Not connected in this preview."
+                    .into(),
+            )
+            .on_press(on(|_| {})),
+            low: true,
+            open: false,
+        }),
         button(
             "glass-settings".into(),
             "Settings".into(),

@@ -497,6 +497,7 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
                             theme,
                         ),
                     ],
+                    false,
                     theme,
                 )],
                 theme,
@@ -1305,7 +1306,82 @@ fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             .child(answer("b-switch", "Switch to per-line", Tone::Secondary))
             .child(answer("b-reply", "Reply…", Tone::Text)),
     ];
-    vec![pane("g-rows", rows), pane("g-asks", asks)]
+    // The sidebar's own parts of Paper's "Control panel", in its order.
+    let zone = |key: &str, filtered: bool, fold: Option<bool>| {
+        let icon = |part: &str, name: &str, glyph: &'static Icon, lit: bool| {
+            controls::icon_button(
+                button(&format!("g-zone-{key}-{part}"), name),
+                glyph,
+                lit,
+                theme,
+            )
+        };
+        let mut actions = vec![
+            icon("filter", "Filter bursts", &marks::FILTER, filtered),
+            icon("add", "New effort", &marks::ADD, false),
+        ];
+        if let Some(open) = fold {
+            let glyph = if open {
+                &marks::CHEVRON_DOWN
+            } else {
+                &marks::CHEVRON_RIGHT
+            };
+            actions = vec![icon("fold", "Show or hide", glyph, false)];
+        }
+        sidebar::zone_label(
+            if fold.is_some() { "Setup" } else { "Efforts" },
+            actions,
+            fold == Some(false),
+            theme,
+        )
+    };
+    let footer = |key: &str, project: bool, usage: Option<(bool, bool)>| {
+        sidebar::footer_bar(
+            project.then(|| button(&format!("g-foot-{key}-project"), "Project")),
+            usage.map(|(low, open)| sidebar::Usage {
+                button: button(&format!("g-foot-{key}-usage"), "Usage"),
+                low,
+                open,
+            }),
+            button(&format!("g-foot-{key}-settings"), "Settings"),
+            theme,
+        )
+    };
+    let parts = vec![
+        label("Zone label", 2.0),
+        zone("plain", false, None),
+        label("Zone label · a filter is set", tokens::HALF_PAD),
+        zone("set", true, None),
+        label("Zone label · folds: open, closed", tokens::HALF_PAD),
+        zone("open", false, Some(true)),
+        zone("closed", false, Some(false)),
+        label("Health line · with its action, without", tokens::HALF_PAD),
+        col().w(300.0).child(sidebar::health_line(
+            "Engine stopped",
+            Some((button("g-part-health", "Start it"), "Start it")),
+            theme,
+        )),
+        col()
+            .w(300.0)
+            .pt(tokens::HALF_PAD)
+            .child(sidebar::health_line("studio is not reachable", None, theme)),
+        label("Footer bar", tokens::HALF_PAD),
+        footer("ok", true, Some((false, false))),
+        label(
+            "Footer bar · a limit is low, popover open",
+            tokens::HALF_PAD,
+        ),
+        footer("low", true, Some((true, false))),
+        footer("open", true, Some((false, true))),
+        label("Footer bar · no ring, no Project link", tokens::HALF_PAD),
+        footer("bare", true, None),
+        footer("none", false, None),
+    ];
+    vec![
+        pane("g-rows", rows),
+        pane("g-asks", asks),
+        pane("g-parts", parts),
+    ]
 }
 
 pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {

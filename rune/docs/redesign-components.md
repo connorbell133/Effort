@@ -207,6 +207,9 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | SidebarRow | Components · sidebar, "Rows", all 17 rows at the same offsets; summary on Screens, "Window · burst working" | glass-rows |
 | FoldLine | Components · sidebar, "Rows", the three fold lines at the same offsets | glass-rows |
 | AskCard | Components · sidebar, "Ask cards", all six cards at the same offsets | glass-rows |
+| ZoneLabel | Components · sidebar, "Controls and menus", both zone labels at the same offsets | glass-rows |
+| HealthLine | States, "Panel and chat · where the dashboard's parts went", sidebar health line | glass-rows |
+| FooterBar | Components · sidebar, "Footer bar"; low ring on Screens, "Sidebar alone" | glass-rows |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -296,10 +299,9 @@ One entry per Paper component, alphabetical.
   - States: closed, open; change edited, new, deleted; each count present or absent.
 - [x] **FoldLine**: the toggles for finished bursts and shells under an effort.
   - States: finished only, shells only, both; open none, finished, shells.
-- [~] **FooterBar**: the sidebar's bottom bar.
+- [x] **FooterBar**: the sidebar's bottom bar.
   - States: Project link shown or hidden; usage ring none, ok, low, open.
   - On demand: the ring opens the UsagePopover.
-  - Built so far without: the usage ring.
 - [ ] **GlassPanel**: the right panel's glass shell.
   - States: framed or unframed.
 - [~] **GlassSidebar**: the whole left sidebar.
@@ -309,7 +311,7 @@ One entry per Paper component, alphabetical.
     sidebar, chevron down, wordmark.
   - On demand: the project chevron opens the project menu.
   - Built so far without: the collapse button, unframed.
-- [~] **HealthLine**: a failure strip above the sidebar footer.
+- [x] **HealthLine**: a failure strip above the sidebar footer.
   - States: with or without the action.
 - [x] **HoverCard**: a detail card for a block.
   - States: note shown or hidden; any list of facts.
@@ -426,7 +428,7 @@ One entry per Paper component, alphabetical.
   - States: kind ticket, pull request; tone plain, needs, failed, merged; linked ticket present or
     absent; action button present or absent.
   - Uses: PullRequestMark, AskButton. Icon: ticket.
-- [~] **ZoneLabel**: hairline and heading with optional filter, add and fold controls.
+- [x] **ZoneLabel**: hairline and heading with optional filter, add and fold controls.
   - States: filter none, off, on; add present or absent; fold none, open, closed.
   - On demand: the filter button opens the filter menu; the plus opens the new-effort form.
-  - Built so far without: fold.
+  - Fold is built from the component's code only: no Paper screen draws a folding zone yet.
