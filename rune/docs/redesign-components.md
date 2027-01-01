@@ -69,10 +69,11 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 - [ ] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
   4.5") and a "3 finished" fold.
 - [ ] **Setup fold**: the "Setup" line that opens to Started by and Folder.
-- [ ] **Handoff text**: the handoff body under the Notes tab's "Handoff" head, with "Copy" and
-  "Rewrite".
-- [ ] **Orchestrator task text**: the paragraph under the Details tab's "Orchestrator" head that
-  says what the effort is for. Drawn like a paragraph of the Handoff text, with 8 under it.
+- [x] **Handoff text**: the handoff body under the Notes tab's "Handoff" head, a paragraph at a
+  time. "Copy" and "Rewrite" are the head's own actions.
+- [x] **Orchestrator task text**: the paragraph under the Details tab's "Orchestrator" head that
+  says what the effort is for. Drawn like a paragraph of the Handoff text, with 8 under it
+  where the handoff's has 2: both are `ui/panel/panel_text.rs`.
 - [ ] **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM".
 - [ ] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary").
 
@@ -299,6 +300,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ChangesSummary | States, "Panel · Changes", "Panel · Changes, filter and more menu" (more open) and "Panel · other states" (filter on, no more button), each panel line for line | glass-panel |
 | PanelMessage | States, "Panel · other states", "Details did not load" and "Changes with a filter that matches nothing" | glass-panel, glass-panel-burst-details-failed |
 | GlassPanel | Components · panel, every group's panel, and the Changes, Checkouts and Work panels on States: same width, same height, lines at the same inset | glass-panel |
+| Orchestrator task text | States, "Panel · orchestrator tabs", "Right panel · Details", the head, its three lines and the row under them within half a point | glass-panel |
+| Handoff text | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", the head and both paragraphs within half a point | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |

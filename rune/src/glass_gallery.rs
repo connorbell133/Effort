@@ -1394,7 +1394,7 @@ fn panel_page(theme: &Theme) -> Vec<El> {
         col()
             .gap(tokens::GAP)
             .child(text(words.to_owned()).font(tokens::MENU).color(theme.text))
-            .child(panel::glass_panel(true, lines, theme))
+            .child(panel::glass_panel(true, lines, theme).key(format!("g-pane-{words}")))
     };
     let column = |groups: Vec<El>| col().w(tokens::PANEL_W).gap(28.0).children(groups);
     let tabs = |key: &str, names: &[(&'static str, &'static str)], open: &str, burst: bool| {
@@ -1627,6 +1627,38 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                         "Folder",
                         "~/dev/storefront/.worktrees/gift-cards",
                         true,
+                        theme,
+                    ),
+                ],
+            ),
+            pane(
+                "Orchestrator task text, then the handoff's paragraphs",
+                vec![
+                    panel::section_head("Orchestrator", "Waiting for your answer", vec![], theme),
+                    panel::task_text(
+                        "Redesign the checkout: payment form, cart summary and gift cards. One \
+                         writer per checkout; check each report before it reaches me.",
+                        theme,
+                    ),
+                    panel::section_head(
+                        "Handoff",
+                        "Written 3:10 PM",
+                        vec![
+                            (button("g-handoff-copy", "Copy the handoff"), "Copy"),
+                            (
+                                button("g-handoff-rewrite", "Rewrite the handoff"),
+                                "Rewrite",
+                            ),
+                        ],
+                        theme,
+                    ),
+                    panel::handoff_text(
+                        "The payment form is rebuilt and ready to merge (#126). The cart summary \
+                         is in review (#131). Promo codes has 3 failing tests.",
+                        theme,
+                    ),
+                    panel::handoff_text(
+                        "Open question: store credit now or wait for the API.",
                         theme,
                     ),
                 ],
