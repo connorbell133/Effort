@@ -1,6 +1,6 @@
 use rune::{El, el, text};
 
-use super::tree_row::TEXT_INSET;
+use super::sidebar_row::TEXT_INSET;
 use crate::ui::tokens::{self, Theme};
 
 /// A quiet line where an effort's bursts would be: "No bursts yet".

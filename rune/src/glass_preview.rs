@@ -6,7 +6,7 @@ use rune::{Cx, El, TextEdit, Tx, el, row, text_input};
 
 use crate::Shell;
 use crate::ui::marks::{PixelStatus, PullRequest};
-use crate::ui::sidebar::{self, AskParts, Fold, RowKind, Sidebar, TreeRow, TreeRowParts};
+use crate::ui::sidebar::{self, AskParts, Fold, RowKind, Sidebar, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{controls, surface};
 
@@ -219,7 +219,7 @@ fn status_words(status: PixelStatus) -> &'static str {
     }
 }
 
-fn tree_row(
+fn sidebar_row(
     p: &Preview,
     sample: &Sample,
     nested: bool,
@@ -246,8 +246,8 @@ fn tree_row(
             p.fold = Fold::None;
         }
     }));
-    sidebar::tree_row(
-        &TreeRow {
+    sidebar::sidebar_row(
+        &SidebarRow {
             kind: sample.kind,
             status: sample.status,
             name,
@@ -260,7 +260,7 @@ fn tree_row(
             selected: p.selected == name,
             lit: false,
         },
-        TreeRowParts {
+        SidebarRowParts {
             open,
             fold,
             menu: None,
@@ -333,7 +333,7 @@ fn group(
         shown(effort.shells).collect::<Vec<_>>(),
     );
     let note = effort.closed_note.filter(|_| !open);
-    let mut out = vec![tree_row(
+    let mut out = vec![sidebar_row(
         p,
         &effort.row,
         false,
@@ -346,7 +346,7 @@ fn group(
     }
     let child = |sample: &&Sample| match sample.ask {
         Some(question) => ask_card(p, sample, question, theme),
-        None => tree_row(p, sample, true, sample.note, None, theme),
+        None => sidebar_row(p, sample, true, sample.note, None, theme),
     };
     out.extend(bursts.iter().map(child));
     if bursts.is_empty() && finished.is_empty() && shells.is_empty() {

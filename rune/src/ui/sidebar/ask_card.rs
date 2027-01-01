@@ -13,7 +13,7 @@ pub struct AskParts {
     pub reply: Option<(El, El, El)>,
 }
 
-/// A burst that asks, in place of its tree row: its question cut to three lines, and a reply.
+/// A burst that asks, in place of its sidebar row: its question cut to three lines, and a reply.
 pub fn ask_card(
     name: &str,
     harness: Option<&str>,

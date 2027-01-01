@@ -21,7 +21,7 @@ Each layer uses only the ones before it. Within a layer, any order.
    SetupGuide, HealthLine, DetailRow, DayDivider, SectionHead, JumpToLatest, NoteRow.
 4. Overlays: Menu with MenuItem, MenuDivider and MenuCaption; RowMenu; filter menu; project picker;
    UsageProvider and UsagePopover; ConfirmDialog; HoverCard; slash and @ menus; Changes more menu.
-5. Rows: TreeRow, AskCard, FoldLine, ZoneLabel, FooterBar, StateLine, EventRow, ActivityRow,
+5. Rows: SidebarRow, AskCard, FoldLine, ZoneLabel, FooterBar, StateLine, EventRow, ActivityRow,
    AnswerRow, WorkRow, FileRow, DiffLine and DiffBlock, CheckoutLane with LaneAgent, TaskBlock,
    CodeBlock, ChatImage and ImageGrid, UserBubble, AgentText, Notice, PanelMessage, VerdictBar.
 6. Composites: AskPin, Composer, ChatTopBar, PanelTabs, EffortPanelTabs, ChangesSummary.
@@ -204,7 +204,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | JumpToLatest | Components · chat, "Jump to latest" | glass-controls |
 | NoteRow | States, "Panel · orchestrator tabs", Notes | glass-controls |
 | SectionHead | States, "Panel · orchestrator tabs", Notes | glass-controls |
-| TreeRow | Components · sidebar, "Rows", all 17 rows at the same offsets; summary on Screens, "Window · burst working" | glass-rows |
+| SidebarRow | Components · sidebar, "Rows", all 17 rows at the same offsets; summary on Screens, "Window · burst working" | glass-rows |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -303,7 +303,7 @@ One entry per Paper component, alphabetical.
 - [~] **GlassSidebar**: the whole left sidebar.
   - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
     shown or hidden.
-  - Uses: SearchField, TreeRow, ZoneLabel, SetupGuide, FooterBar, HealthLine. Icons: collapse
+  - Uses: SearchField, SidebarRow, ZoneLabel, SetupGuide, FooterBar, HealthLine. Icons: collapse
     sidebar, chevron down, wordmark.
   - On demand: the project chevron opens the project menu.
   - Built so far without: the collapse button, unframed.
@@ -386,7 +386,7 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol.
 - [ ] **TaskBlock**: label, task text and done condition for what a block was asked to do.
   - States: plain text or code (monospace); finish line present or absent.
-- [x] **TreeRow**: one sidebar tree row.
+- [x] **SidebarRow**: one row of the sidebar's list.
   - States: kind burst, effort, lead, summary, shell; status running, asks, failed, unseen, waiting,
     idle; nested or not; note present or absent; owner present or absent (burst and shell only);
     pull request open, failed, ready, merged, none; model claude, codex, none; fold none, open,

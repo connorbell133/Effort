@@ -4,7 +4,7 @@ use crate::ui::controls;
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
 use crate::ui::tokens::{self, Theme};
 
-/// What a tree row names. An effort and the Team lead use the larger name; a shell is a terminal
+/// What a sidebar row names. An effort and the Team lead use the larger name; a shell is a terminal
 /// block, with a terminal mark and its port in place of the other marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
@@ -16,9 +16,9 @@ pub enum RowKind {
     Summary,
 }
 
-/// What a tree row shows. Plain values: the caller decides them from the app's state.
+/// What a sidebar row shows. Plain values: the caller decides them from the app's state.
 #[derive(Clone, Debug)]
-pub struct TreeRow<'a> {
+pub struct SidebarRow<'a> {
     pub kind: RowKind,
     /// For a shell: running is a command running, idle is sitting at a prompt, failed is the
     /// command exited.
@@ -44,9 +44,9 @@ pub struct TreeRow<'a> {
     pub lit: bool,
 }
 
-/// The parts of a tree row that can be pressed, each already carrying its key, accessible name
+/// The parts of a sidebar row that can be pressed, each already carrying its key, accessible name
 /// and handler.
-pub struct TreeRowParts {
+pub struct SidebarRowParts {
     /// The row itself: opens what it names.
     pub open: El,
     /// For an effort or Team lead row: whether its bursts show, and the chevron that shows or
@@ -65,7 +65,7 @@ fn lead_in(nested: bool) -> f32 {
 /// Where text starts under a nested row's name: past its padding, indent, symbol and gap.
 pub(super) const TEXT_INSET: f32 = tokens::PAD + tokens::INDENT + tokens::SYMBOL + tokens::GAP;
 
-fn symbol(row_: &TreeRow, theme: &Theme) -> El {
+fn symbol(row_: &SidebarRow, theme: &Theme) -> El {
     let slot = el().size(tokens::SYMBOL, tokens::LINE_H).center();
     let mark = match row_.kind {
         RowKind::Summary => return slot,
@@ -82,7 +82,7 @@ fn symbol(row_: &TreeRow, theme: &Theme) -> El {
 }
 
 /// The sidebar's one row: the Team lead, an effort, a burst or a shell.
-pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
+pub fn sidebar_row(row_: &SidebarRow, parts: SidebarRowParts, theme: &Theme) -> El {
     let big = matches!(row_.kind, RowKind::Effort | RowKind::Lead);
     let shell = row_.kind == RowKind::Shell;
     let summary = row_.kind == RowKind::Summary;

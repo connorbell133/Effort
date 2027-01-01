@@ -7,7 +7,7 @@ mod glass_sidebar;
 mod health_line;
 mod note_line;
 mod setup_guide;
-mod tree_row;
+mod sidebar_row;
 mod zone_label;
 
 pub use ask_card::{AskParts, ask_card};
@@ -17,5 +17,5 @@ pub use glass_sidebar::{Sidebar, sidebar};
 pub use health_line::health_line;
 pub use note_line::note_line;
 pub use setup_guide::setup_guide;
-pub use tree_row::{RowKind, TreeRow, TreeRowParts, tree_row};
+pub use sidebar_row::{RowKind, SidebarRow, SidebarRowParts, sidebar_row};
 pub use zone_label::zone_label;

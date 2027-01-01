@@ -1,6 +1,6 @@
 use rune::{El, row, text};
 
-use super::tree_row::TEXT_INSET;
+use super::sidebar_row::TEXT_INSET;
 use crate::ui::controls;
 use crate::ui::tokens::{self, Theme};
 
