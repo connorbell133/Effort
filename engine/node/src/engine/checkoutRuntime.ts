@@ -65,14 +65,39 @@ export async function claimCheckout(path: string): Promise<() => void> {
   return release;
 }
 
-/** Git scans existing worktree metadata while adding a checkout. Serialize adds in the same object store. */
-export async function withGitWorktreeAdd<T>(repo: string, add: () => T, signal?: AbortSignal): Promise<T> {
+/**
+ * Git scans existing worktree metadata while adding a checkout. Serialize adds in the same object store.
+ * `add` makes `branch` at `commit` in a worktree at `path`, and throws when git fails. Git can fail after it made the
+ * branch: then the branch goes again, so the same name can be retried. One that was there before, or moved, stays.
+ */
+export async function withGitWorktreeAdd(
+  repo: string, { branch, commit, path }: { branch: string; commit: string; path: string }, add: () => void, signal?: AbortSignal,
+): Promise<void> {
   const common = checkoutOf(repo)[1] ?? realpathSync(repo);
   const key = createHash("sha256").update(common).digest("hex");
   const release = (await acquireLock(join(stateDir, "worktree-add-locks", key + ".lock"), false, signal))!;
   try {
     signal?.throwIfAborted();
-    return add();
+    const ref = "refs/heads/" + branch;
+    const existed = run("git", "-C", repo, "for-each-ref", "--format=%(refname)", ref).trim();
+    try {
+      add();
+    } catch (error) {
+      if (!existed) {
+        try {
+          // The failure may be the command deadline itself, so the cleanup has its own.
+          withCommandDeadline(Date.now() + 10_000, () => {
+            // A failed post-checkout hook leaves the finished worktree too.
+            if (run("git", "-C", repo, "worktree", "list", "--porcelain").split("\n").includes("branch " + ref))
+              run("git", "-C", repo, "worktree", "remove", "--force", path);
+            run("git", "-C", repo, "update-ref", "-d", ref, commit);
+          });
+        } catch {
+          /* Git made no branch, or keeps what it could not remove. */
+        }
+      }
+      throw error;
+    }
   } finally {
     release();
   }

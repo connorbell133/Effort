@@ -20,8 +20,9 @@ import {
   holdTarget,
   releaseTarget,
   safePattern,
+  withGitWorktreeAdd,
 } from "./checkoutRuntime.ts";
-import { root } from "./core.ts";
+import { root, run } from "./core.ts";
 
 const blocks = [
   { id: "block-aaaaaaaa", name: "web", ports: [5173] },
@@ -243,6 +244,52 @@ test("a bootstrap that fails removes the worktree and branch it was given, and a
     try {
       chmodSync(join(dir, "main", "secret"), 0o600);
     } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a worktree add that fails removes only the branch it made, so the same name can be retried", { skip: process.getuid?.() === 0 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "effort-worktree-add-"));
+  const main = join(dir, "main"), admin = join(main, ".git", "worktrees");
+  const git = (...args: string[]) => execFileSync("git", ["-C", main, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  try {
+    mkdirSync(main);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    const commit = git("rev-parse", "HEAD");
+    const add = (branch: string, moved = () => {}) => {
+      const path = join(dir, branch);
+      return withGitWorktreeAdd(main, { branch, commit, path }, () => {
+        try {
+          run("git", "-C", main, "worktree", "add", "-q", "-b", branch, path, commit);
+        } finally {
+          moved();
+        }
+      });
+    };
+    const branches = () => git("for-each-ref", "--format=%(refname:short)", "refs/heads/work", "refs/heads/mine", "refs/heads/moved", "refs/heads/hooked");
+
+    git("branch", "mine");
+    mkdirSync(admin);
+    chmodSync(admin, 0o500);
+    await assert.rejects(add("work"), /git: /);
+    await assert.rejects(add("mine"), /already exists/);
+    assert.equal(branches(), "mine", "the new branch is gone and the earlier one, at the same commit, is kept");
+    await assert.rejects(add("moved", () => git("update-ref", "refs/heads/moved", git("commit-tree", "-m", "x", "HEAD^{tree}"))));
+    assert.equal(branches(), "mine\nmoved", "a branch that moved meanwhile is kept");
+    chmodSync(admin, 0o700);
+
+    await add("work");
+    assert.equal(existsSync(join(dir, "work", ".git")), true, "the same name works once git can");
+
+    mkdirSync(join(main, ".git", "hooks"), { recursive: true });
+    writeFileSync(join(main, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    git("config", "core.hooksPath", join(main, ".git", "hooks"));
+    await assert.rejects(add("hooked"));
+    assert.equal(existsSync(join(dir, "hooked")), false, "a worktree whose checkout hook failed goes with its branch");
+    assert.equal(branches(), "mine\nmoved\nwork");
+  } finally {
+    if (existsSync(admin)) chmodSync(admin, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });

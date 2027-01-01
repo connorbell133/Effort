@@ -867,7 +867,7 @@ async function startBlock(
       (layout.base || "HEAD") + "^{commit}",
     ).trim();
     const worktreeRepo = main, startCommit = baseCommit;
-    await withGitWorktreeAdd(worktreeRepo, () => {
+    await withGitWorktreeAdd(worktreeRepo, { branch: newBranch!, commit: startCommit, path }, () => {
       context.onResource?.({ session: sid, checkout: path });
       run("git", "-C", worktreeRepo, "worktree", "add", "-q", "-b", newBranch!, path, startCommit);
     }, context.signal);

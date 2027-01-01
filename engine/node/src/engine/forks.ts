@@ -453,7 +453,7 @@ async function createFork(cfg: Bag, o: ForkOptions, ctx: Context, name: string, 
       app: "A branch named " + br + " already exists. Fork again with another name.",
     }));
   o.signal?.throwIfAborted();
-  await withGitWorktreeAdd(main, () => git(main, "worktree", "add", "-q", "-b", br, path, commit), o.signal);
+  await withGitWorktreeAdd(main, { branch: br, commit, path }, () => { git(main, "worktree", "add", "-q", "-b", br, path, commit); }, o.signal);
   // The project's bootstrap, as every new checkout gets: ignored files copied from the parent, then its setup.
   const { boot } = await bootstrapNewWorktree(main, parent || topLevel(src!) || main, path, br, commit,
     o.bootstrap !== undefined ? o.bootstrap : bootstrapSettings(main), o.signal);
