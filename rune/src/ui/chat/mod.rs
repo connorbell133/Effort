@@ -1,6 +1,7 @@
 //! The parts of the conversation in the centre.
 
 mod activity_row;
+mod agent_text;
 mod answer_row;
 mod chat_image;
 mod code_block;
@@ -10,6 +11,7 @@ mod image_grid;
 mod state_line;
 
 pub use activity_row::{Activity, ActivityRow, activity_row};
+pub use agent_text::agent_text;
 pub use answer_row::answer_row;
 pub use chat_image::{ImageSize, chat_image};
 pub use code_block::code_block;

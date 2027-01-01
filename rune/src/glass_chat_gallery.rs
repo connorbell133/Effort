@@ -476,6 +476,18 @@ fn pinned_question(theme: &Theme) -> El {
     )
 }
 
+fn messages(theme: &Theme) -> El {
+    group(
+        "Agent text and user bubble",
+        "The agent writes on the panel. Only the user gets a bubble. A failed send says why.",
+        vec![chat::agent_text(
+            "The reducer is in and the cart summary reads from it.",
+            theme,
+        )],
+        theme,
+    )
+}
+
 fn code_blocks(theme: &Theme) -> El {
     group(
         "Code block and day divider",
@@ -597,6 +609,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                 row()
                     .items_start()
                     .child(column(vec![
+                        messages(theme),
                         activity_rows(theme),
                         event_rows(theme),
                         code_blocks(theme),
