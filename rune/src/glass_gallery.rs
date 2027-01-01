@@ -9,6 +9,7 @@ use crate::Shell;
 use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
 use crate::ui::menus::{self, Item};
+use crate::ui::panel::tabs;
 use crate::ui::sidebar::{self, Fold, RowKind, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{chat, panel, popovers, surface};
@@ -1422,26 +1423,28 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     ];
     // A work row: "t" a ticket, "p" a pull request; then its title, linked ticket, reference,
     // status and tone. Only the row that needs you has a button.
-    let work = |key: &str,
-                kind: &str,
-                title: &str,
-                ticket: &str,
-                reference: &str,
-                status: &str,
-                tone: panel::WorkTone| {
+    let work_item = |key: &str,
+                     kind: &str,
+                     title: &'static str,
+                     ticket: &'static str,
+                     reference: &'static str,
+                     status: &'static str,
+                     tone: panel::WorkTone| {
         let needs = tone == panel::WorkTone::Needs;
-        panel::work_row(
-            &panel::WorkRow {
-                pull_request: kind == "p",
-                title,
-                ticket: (!ticket.is_empty()).then_some(ticket),
-                reference,
-                status,
-                tone,
-            },
-            needs.then(|| (button(&format!("g-work-{key}"), title), "Open pull request")),
-            theme,
-        )
+        let row = panel::WorkRow {
+            pull_request: kind == "p",
+            title,
+            ticket: (!ticket.is_empty()).then_some(ticket),
+            reference,
+            status,
+            tone,
+        };
+        let action = needs.then(|| (button(&format!("g-work-{key}"), title), "Open pull request"));
+        (row, action)
+    };
+    let work = |key: &str, kind: &str, title, ticket, reference, status, tone| {
+        let (row, action) = work_item(key, kind, title, ticket, reference, status, tone);
+        panel::work_row(&row, action, theme)
     };
     let file = |key: &str,
                 name: &str,
@@ -1497,42 +1500,134 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             theme,
         )
     };
-    let checkouts_head = |key: &str| {
-        panel::section_head(
-            "5 checkouts",
-            "1 needs a look",
-            vec![(
-                button(&format!("g-lanes-{key}-finished"), "Show finished"),
-                "Show finished (2)",
-            )],
-            theme,
-        )
-    };
-    // The head of a Changes tab: `whole` has the line counts, what they are compared with and
-    // the divider; `more` is whether the more button's menu is open, `None` for no button.
-    let summary = |key: &str, files: &str, whole: bool, filtered: bool, more: Option<bool>| {
-        panel::changes_summary(
-            &panel::ChangesSummary {
-                files,
-                added: whole.then_some("+182"),
-                removed: whole.then_some("−37"),
-                compared: whole.then_some("cart-summary, since it branched from main"),
-                filtered,
-                divider: whole,
+    // A checkout of the Checkouts tab, which has no room for its agents' names.
+    let tab_lane = |key: &str,
+                    branch: &'static str,
+                    agents: &[PixelStatus],
+                    trouble: &'static str,
+                    changes: &'static str,
+                    pull_request: Option<(PullRequest, &'static str)>| {
+        let agents = agents.iter().enumerate().map(|(at, &status)| {
+            let agent = row()
+                .key(format!("g-lane-{key}-{branch}-{at}"))
+                .role("img")
+                .label(format!("{branch}, {status:?}"));
+            (agent, status)
+        });
+        tabs::Lane {
+            lane: panel::CheckoutLane {
+                branch,
+                fork: branch != "main",
+                changes: (!changes.is_empty()).then_some(changes),
+                pull_request: pull_request.map(|(state, _)| state),
+                number: pull_request.map(|(_, number)| number),
+                trouble: (!trouble.is_empty()).then_some(trouble),
+                finished: false,
             },
-            button(&format!("g-changes-{key}-filter"), "Filter files"),
-            more.map(|open| {
-                (
-                    button(&format!("g-changes-{key}-more"), "More view options"),
-                    open,
-                )
-            }),
-            theme,
-        )
+            agents: agents.collect(),
+        }
     };
-    let changes_tabs = |key: &str| tabs(key, &[("Details", ""), ("Changes", "4")], "Changes", true);
-    let numbered = |number: &str, change: panel::Change, code: &str| {
-        panel::diff_line(Some(number), change, code, theme)
+    // The Checkouts tab under its strip: its lanes, then the ones that wait.
+    let checkouts = |key: &str, lanes: Vec<tabs::Lane>, queued: Vec<tabs::Lane>| {
+        let lines = tabs::checkouts(
+            tabs::Checkouts {
+                count: "5 checkouts",
+                note: "1 needs a look",
+                finished: Some((
+                    button(&format!("g-lanes-{key}-finished"), "Show finished"),
+                    "Show finished (2)",
+                )),
+                lanes,
+                queued,
+            },
+            theme,
+        );
+        let strip = tabs(key, &EFFORT_TABS, "Checkouts", false);
+        std::iter::once(strip).chain(lines).collect::<Vec<El>>()
+    };
+    // A file of the Changes tab, open when it has diff lines to show.
+    let changed = |key: &str,
+                   name: &'static str,
+                   folder: &'static str,
+                   added: &'static str,
+                   removed: &'static str,
+                   change: panel::FileChange,
+                   lines: Vec<(&'static str, panel::Change, &'static str)>| {
+        tabs::ChangedFile {
+            row: panel::FileRow {
+                name,
+                folder,
+                added: (!added.is_empty()).then_some(added),
+                removed: (!removed.is_empty()).then_some(removed),
+                open: !lines.is_empty(),
+                change,
+            },
+            button: button(&format!("g-file-{key}-{name}"), name),
+            lines,
+        }
+    };
+    // Paper's four changed files, the first with its diff when there is one to show.
+    let four_files = |key: &str, diff: Vec<(&'static str, panel::Change, &'static str)>| {
+        use panel::FileChange::{Deleted, Edited, New};
+        vec![
+            changed(
+                key,
+                "CartSummary.tsx",
+                "src/checkout",
+                "96",
+                "31",
+                Edited,
+                diff,
+            ),
+            changed(key, "totals.ts", "src/checkout", "58", "", New, vec![]),
+            changed(key, "totals.test.ts", "src/checkout", "28", "", New, vec![]),
+            changed(
+                key,
+                "OldSummary.tsx",
+                "src/checkout/legacy",
+                "",
+                "6",
+                Deleted,
+                vec![],
+            ),
+        ]
+    };
+    // The Changes tab under its strip. `whole`: the summary has the line counts and what they
+    // are compared with. `more`: whether the more button's menu is open, `None` for no button.
+    // `last`: the open filter field, or the message for a filter that matches nothing.
+    let changes = |key: &str,
+                   count: &'static str,
+                   whole: bool,
+                   more: Option<bool>,
+                   files: Vec<tabs::ChangedFile>,
+                   last: (Option<(El, &'static str, El)>, Option<El>)| {
+        let (field, message) = last;
+        let filtered = field.is_some() || message.is_some();
+        let lines = tabs::changes(
+            tabs::Changes {
+                summary: panel::ChangesSummary {
+                    files: count,
+                    added: whole.then_some("+182"),
+                    removed: whole.then_some("−37"),
+                    compared: whole.then_some("cart-summary, since it branched from main"),
+                    filtered,
+                    divider: !filtered,
+                },
+                filter: button(&format!("g-changes-{key}-filter"), "Filter files"),
+                more: more.map(|open| {
+                    (
+                        button(&format!("g-changes-{key}-more"), "More view options"),
+                        open,
+                    )
+                }),
+                field,
+                files,
+                message,
+            },
+            theme,
+        );
+        let strip = tabs(key, &[("Details", ""), ("Changes", "4")], "Changes", true);
+        std::iter::once(strip).chain(lines).collect::<Vec<El>>()
     };
     let verdict = |state: panel::Verdict| {
         panel::verdict_bar(
@@ -1842,112 +1937,56 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
         column(vec![
             pane(
                 "Panel · Changes",
-                vec![
-                    changes_tabs("changes"),
-                    summary("changes", "4 files", true, false, Some(false)),
-                    file(
+                changes(
+                    "changes",
+                    "4 files",
+                    true,
+                    Some(false),
+                    four_files(
                         "changes",
-                        "CartSummary.tsx",
-                        "src/checkout",
-                        "96",
-                        "31",
-                        true,
-                        FileChange::Edited,
+                        vec![
+                            ("41", Change::Same, "  const items = useCart();"),
+                            ("42", Change::Removed, "  const total = sum(items);"),
+                            ("42", Change::Added, "  const totals = useTotals(items);"),
+                            ("43", Change::Added, "  const { tax, shipping } = totals;"),
+                            ("44", Change::Same, " "),
+                            ("45", Change::Same, "  return ("),
+                            ("46", Change::Removed, "    <Total value={total} />"),
+                            ("46", Change::Added, "    <Totals {...totals} />"),
+                        ],
                     ),
-                    col().pt(tokens::HALF_PAD).pb(tokens::SNUG).children([
-                        numbered("41", Change::Same, "  const items = useCart();"),
-                        numbered("42", Change::Removed, "  const total = sum(items);"),
-                        numbered("42", Change::Added, "  const totals = useTotals(items);"),
-                        numbered("43", Change::Added, "  const { tax, shipping } = totals;"),
-                        numbered("44", Change::Same, " "),
-                        numbered("45", Change::Same, "  return ("),
-                        numbered("46", Change::Removed, "    <Total value={total} />"),
-                        numbered("46", Change::Added, "    <Totals {...totals} />"),
-                    ]),
-                    file(
-                        "changes",
-                        "totals.ts",
-                        "src/checkout",
-                        "58",
-                        "",
-                        false,
-                        FileChange::New,
-                    ),
-                    file(
-                        "changes",
-                        "totals.test.ts",
-                        "src/checkout",
-                        "28",
-                        "",
-                        false,
-                        FileChange::New,
-                    ),
-                    file(
-                        "changes",
-                        "OldSummary.tsx",
-                        "src/checkout/legacy",
-                        "",
-                        "6",
-                        false,
-                        FileChange::Deleted,
-                    ),
-                ],
+                    (None, None),
+                ),
             ),
             pane(
                 "More menu open",
-                vec![
-                    changes_tabs("more"),
-                    summary("more", "4 files", true, false, Some(true)),
-                    file(
-                        "more",
-                        "CartSummary.tsx",
-                        "src/checkout",
-                        "96",
-                        "31",
-                        false,
-                        FileChange::Edited,
-                    ),
-                    file(
-                        "more",
-                        "totals.ts",
-                        "src/checkout",
-                        "58",
-                        "",
-                        false,
-                        FileChange::New,
-                    ),
-                    file(
-                        "more",
-                        "totals.test.ts",
-                        "src/checkout",
-                        "28",
-                        "",
-                        false,
-                        FileChange::New,
-                    ),
-                    file(
-                        "more",
-                        "OldSummary.tsx",
-                        "src/checkout/legacy",
-                        "",
-                        "6",
-                        false,
-                        FileChange::Deleted,
-                    ),
-                ],
+                changes(
+                    "more",
+                    "4 files",
+                    true,
+                    Some(true),
+                    four_files("more", vec![]),
+                    (None, None),
+                ),
             ),
             pane(
                 "Changes with a filter that matches nothing",
-                vec![
-                    changes_tabs("none"),
-                    summary("none", "0 of 4 files", false, true, None),
-                    panel::panel_message(
-                        "No changed file matches “README”",
-                        "The filter looks at file names and folders.",
-                        Some((button("g-message-clear", "Clear filter"), "Clear filter")),
-                        theme,
+                changes(
+                    "none",
+                    "0 of 4 files",
+                    false,
+                    None,
+                    vec![],
+                    (
+                        None,
+                        Some(panel::panel_message(
+                            "No changed file matches “README”",
+                            "The filter looks at file names and folders.",
+                            Some((button("g-message-clear", "Clear filter"), "Clear filter")),
+                            theme,
+                        )),
                     ),
-                ],
+                ),
             ),
             pane(
                 "Details did not load",
@@ -1972,126 +2011,133 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
         column(vec![
             pane(
                 "Right panel · Checkouts",
-                vec![
-                    tabs("checkouts", &EFFORT_TABS, "Checkouts", false),
-                    checkouts_head("all"),
-                    lane("all", "main", &[], "", "", None),
-                    lane(
-                        "all",
-                        "checkout-redesign",
-                        &[(None, PixelStatus::Asks)],
-                        "",
-                        "",
-                        None,
-                    ),
-                    lane(
-                        "all",
-                        "cart-summary",
-                        &[(None, PixelStatus::Running)],
-                        "",
-                        "3 uncommitted",
-                        Some((PullRequest::Open, "#131")),
-                    ),
-                    lane(
-                        "all",
-                        "gift-cards",
-                        &[(None, PixelStatus::Asks), (None, PixelStatus::Running)],
-                        "Two writers",
-                        "7 uncommitted",
-                        None,
-                    ),
-                    lane(
-                        "all",
-                        "payment-form",
-                        &[(None, PixelStatus::Unseen)],
-                        "",
-                        "",
-                        Some((PullRequest::Ready, "#126")),
-                    ),
-                ],
+                checkouts(
+                    "checkouts",
+                    vec![
+                        tab_lane("all", "main", &[], "", "", None),
+                        tab_lane(
+                            "all",
+                            "checkout-redesign",
+                            &[PixelStatus::Asks],
+                            "",
+                            "",
+                            None,
+                        ),
+                        tab_lane(
+                            "all",
+                            "cart-summary",
+                            &[PixelStatus::Running],
+                            "",
+                            "3 uncommitted",
+                            Some((PullRequest::Open, "#131")),
+                        ),
+                        tab_lane(
+                            "all",
+                            "gift-cards",
+                            &[PixelStatus::Asks, PixelStatus::Running],
+                            "Two writers",
+                            "7 uncommitted",
+                            None,
+                        ),
+                        tab_lane(
+                            "all",
+                            "payment-form",
+                            &[PixelStatus::Unseen],
+                            "",
+                            "",
+                            Some((PullRequest::Ready, "#126")),
+                        ),
+                    ],
+                    vec![],
+                ),
             ),
-            pane(
-                "Right panel · Work",
-                vec![
-                    tabs("work", &EFFORT_TABS, "Work", false),
-                    work(
-                        "effort",
-                        "t",
-                        "Checkout redesign",
-                        "",
-                        "EFT-210",
-                        "1 done · 2 in review · 1 in progress",
-                        WorkTone::Plain,
-                    ),
-                    work(
-                        "effort-needs",
-                        "p",
-                        "Rebuild the payment form",
-                        "EFT-212",
-                        "#126",
-                        "Ready to merge",
-                        WorkTone::Needs,
-                    ),
-                    work(
-                        "effort-plain",
-                        "p",
-                        "Show tax and shipping in the cart summary",
-                        "EFT-214",
-                        "#131",
-                        "Checks running",
-                        WorkTone::Plain,
-                    ),
-                    work(
-                        "effort-merged",
-                        "p",
-                        "Order summary totals",
-                        "EFT-211",
-                        "#119",
-                        "Merged",
-                        WorkTone::Merged,
-                    ),
-                ],
-            ),
+            pane("Right panel · Work", {
+                let rows = tabs::work(
+                    vec![
+                        work_item(
+                            "effort",
+                            "t",
+                            "Checkout redesign",
+                            "",
+                            "EFT-210",
+                            "1 done · 2 in review · 1 in progress",
+                            WorkTone::Plain,
+                        ),
+                        work_item(
+                            "effort-needs",
+                            "p",
+                            "Rebuild the payment form",
+                            "EFT-212",
+                            "#126",
+                            "Ready to merge",
+                            WorkTone::Needs,
+                        ),
+                        work_item(
+                            "effort-plain",
+                            "p",
+                            "Show tax and shipping in the cart summary",
+                            "EFT-214",
+                            "#131",
+                            "Checks running",
+                            WorkTone::Plain,
+                        ),
+                        work_item(
+                            "effort-merged",
+                            "p",
+                            "Order summary totals",
+                            "EFT-211",
+                            "#119",
+                            "Merged",
+                            WorkTone::Merged,
+                        ),
+                    ],
+                    theme,
+                );
+                let strip = tabs("work", &EFFORT_TABS, "Work", false);
+                std::iter::once(strip).chain(rows).collect()
+            }),
             pane(
                 "Right panel · Checkouts, with queued bursts",
-                vec![
-                    tabs("queued", &EFFORT_TABS, "Checkouts", false),
-                    checkouts_head("queued"),
-                    lane("queued", "main", &[], "", "", None),
-                    lane(
-                        "queued",
-                        "cart-summary",
-                        &[(None, PixelStatus::Running)],
-                        "",
-                        "3 uncommitted",
-                        Some((PullRequest::Open, "#131")),
-                    ),
-                    lane(
-                        "queued",
-                        "payment-form",
-                        &[(None, PixelStatus::Unseen)],
-                        "",
-                        "",
-                        Some((PullRequest::Ready, "#126")),
-                    ),
-                    panel::section_head("Queued", "2", vec![], theme),
-                    lane(
-                        "queued",
-                        "totals-rounding",
-                        &[(None, PixelStatus::Idle)],
-                        "",
-                        "After cart-summary",
-                        None,
-                    ),
-                    lane(
-                        "queued",
-                        "confirmation-page",
-                        &[(None, PixelStatus::Idle)],
-                        "",
-                        "After totals-rounding",
-                        None,
-                    ),
-                ],
+                checkouts(
+                    "queued",
+                    vec![
+                        tab_lane("queued", "main", &[], "", "", None),
+                        tab_lane(
+                            "queued",
+                            "cart-summary",
+                            &[PixelStatus::Running],
+                            "",
+                            "3 uncommitted",
+                            Some((PullRequest::Open, "#131")),
+                        ),
+                        tab_lane(
+                            "queued",
+                            "payment-form",
+                            &[PixelStatus::Unseen],
+                            "",
+                            "",
+                            Some((PullRequest::Ready, "#126")),
+                        ),
+                    ],
+                    vec![
+                        tab_lane(
+                            "queued",
+                            "totals-rounding",
+                            &[PixelStatus::Idle],
+                            "",
+                            "After cart-summary",
+                            None,
+                        ),
+                        tab_lane(
+                            "queued",
+                            "confirmation-page",
+                            &[PixelStatus::Idle],
+                            "",
+                            "After totals-rounding",
+                            None,
+                        ),
+                    ],
+                ),
             ),
             // As wide as Paper's archived dashboard draws them, the only place agents are named.
             col()
@@ -2238,30 +2284,42 @@ fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
             ),
             pane(
                 "Changes filter field, under the summary",
-                vec![
-                    changes_tabs("filter"),
-                    panel::changes_summary(
-                        &panel::ChangesSummary {
-                            files: "4 files",
-                            added: Some("+182"),
-                            removed: Some("−37"),
-                            compared: Some("cart-summary, since it branched from main"),
-                            filtered: true,
-                            divider: false,
-                        },
-                        button("g-changes-filter-filter", "Filter files"),
-                        Some((button("g-changes-filter-more", "More view options"), false)),
-                        theme,
+                changes(
+                    "filter",
+                    "4 files",
+                    true,
+                    Some(false),
+                    vec![
+                        changed(
+                            "filter",
+                            "totals.ts",
+                            "src/checkout",
+                            "58",
+                            "",
+                            FileChange::New,
+                            vec![],
+                        ),
+                        changed(
+                            "filter",
+                            "totals.test.ts",
+                            "src/checkout",
+                            "28",
+                            "",
+                            FileChange::New,
+                            vec![],
+                        ),
+                    ],
+                    (
+                        Some((
+                            field(&g.filter, "g-changes-filter", "Filter files", |g| {
+                                &mut g.filter
+                            }),
+                            "Filter files",
+                            button("g-changes-filter-clear", "Clear filter"),
+                        )),
+                        None,
                     ),
-                    controls::filter_field(
-                        field(&g.filter, "g-changes-filter", "Filter files", |g| {
-                            &mut g.filter
-                        }),
-                        "Filter files",
-                        button("g-changes-filter-clear", "Clear filter"),
-                        theme,
-                    ),
-                ],
+                ),
             ),
             pane(
                 "Loading placeholder",

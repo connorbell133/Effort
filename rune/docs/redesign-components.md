@@ -208,7 +208,8 @@ Sidebar:
 
 What each tab of the right panel holds, assembled in `src/ui/panel/tabs/` from ticked components
 only and shown on Paper's own sample data by a preview scene (`src/glass_panel_preview.rs`). A tab
-that needs an unticked component is not assembled: it waits for that component.
+that needs an unticked component is not assembled: it waits for that component. The gallery's
+Changes, Checkouts and Work panes call the same functions.
 
 Burst panel:
 
