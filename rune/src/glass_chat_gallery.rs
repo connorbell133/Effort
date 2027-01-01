@@ -3,10 +3,10 @@
 //! so each group can be put beside its drawing. This file is scaffolding and goes when the
 //! redesign lands.
 
-use rune::{El, col, row, text};
+use rune::{El, col, el, row, text};
 
 use crate::glass_gallery::{Gallery, button};
-use crate::ui::chat::{self, Activity, ActivityRow};
+use crate::ui::chat::{self, Activity, ActivityRow, ImageSize};
 use crate::ui::marks::{PixelKind, PixelStatus};
 use crate::ui::panel::{self, Change};
 use crate::ui::surface;
@@ -155,6 +155,34 @@ fn activity(
     )
 }
 
+/// The stand-in Paper draws for a picture: a few bars where a page's lines would be.
+fn picture(key: &str, size: ImageSize, theme: &Theme) -> El {
+    let bar = |share: f32, tone| el().w_frac(share).h(6.0).radius(3.0).fill(tone);
+    let fit = size == ImageSize::Fit;
+    let mut page = col()
+        .key(format!("g-picture-{key}"))
+        .role("img")
+        .label("A sample picture")
+        .justify_center()
+        .gap(tokens::GAP)
+        .padding(tokens::PAD)
+        .child(bar(0.4, theme.mark))
+        .child(bar(0.85, theme.unlit))
+        .child(bar(0.7, theme.unlit));
+    if fit {
+        page = page
+            .child(bar(0.85, theme.unlit))
+            .child(el().h(1.0).fill(theme.line))
+            .child(bar(0.5, theme.mark));
+    }
+    page.child(
+        el().w_frac(0.3)
+            .h(if fit { 22.0 } else { 14.0 })
+            .radius(tokens::RADIUS_ROW)
+            .fill(theme.idle),
+    )
+}
+
 fn activity_rows(theme: &Theme) -> El {
     let line = |key: &str, kind, label: &str, detail: &str, fold: &str| {
         activity(key, kind, label, detail, ("", ""), fold, false, theme)
@@ -206,8 +234,45 @@ fn activity_rows(theme: &Theme) -> El {
                 "screenshot, 96 KB",
                 "v",
             ),
+            // Paper draws the one opened picture in a plain layer, inset as a grid is.
+            row()
+                .pt(tokens::TIGHT)
+                .pb(tokens::GAP)
+                .pl(26.0)
+                .child(chat::chat_image(
+                    picture("fit", ImageSize::Fit, theme),
+                    ImageSize::Fit,
+                    "",
+                    theme,
+                )),
             line("search", Activity::Search, "Search", "roundTax", ""),
         ],
+        theme,
+    )
+}
+
+/// A chat image at its two other sizes, each alone: a grid cell as wide as half a row of the
+/// sheet, with its name, and a tile.
+fn chat_images(theme: &Theme) -> El {
+    extra(
+        "images",
+        "Chat image: one cell of a grid, with its file's name, and a tile",
+        420.5,
+        row()
+            .gap(tokens::GAP)
+            .items_start()
+            .child(row().w(292.5).child(chat::chat_image(
+                picture("grid", ImageSize::Grid, theme),
+                ImageSize::Grid,
+                "cart-summary.png",
+                theme,
+            )))
+            .child(chat::chat_image(
+                picture("tile", ImageSize::Tile, theme),
+                ImageSize::Tile,
+                "",
+                theme,
+            )),
         theme,
     )
 }
@@ -476,6 +541,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         event_rows(theme),
                         code_blocks(theme),
                         activity_steps(theme),
+                        chat_images(theme),
                     ]))
                     .child(column(vec![state_lines(theme), pinned_question(theme)])),
             ),

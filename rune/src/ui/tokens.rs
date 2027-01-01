@@ -33,6 +33,8 @@ pub struct Theme {
     /// Icons and marks at rest.
     pub mark: Color,
     pub idle: Color,
+    /// The faintest mark: the bars of a picture that stands in for one not loaded.
+    pub unlit: Color,
     pub needs_you: Color,
     pub failed: Color,
     pub done: Color,
@@ -84,6 +86,7 @@ impl Theme {
             quiet: white(0xa3),
             mark: white(0x8c),
             idle: white(0x6b),
+            unlit: white(0x38),
             needs_you: solid("#ffc857"),
             failed: solid("#ff8478"),
             done: solid("#5fb98c"),

@@ -378,6 +378,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
+| ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
@@ -422,10 +423,14 @@ One entry per Paper component, alphabetical.
 - [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
   - States: framed or unframed; fixed height or fit; reading width (820).
   - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
-- [ ] **ChatImage**: a picture in the chat.
+- [x] **ChatImage**: a picture in the chat.
   - States: size fit (full row), grid (share of a row), tile (120 square); file name present or
     absent.
-  - Not in Paper: the full-size viewer a click opens.
+  - Paper's picture is a stand-in of grey bars. The component frames the caller's picture;
+    the gallery draws the same bars so the two can be compared.
+  - Not in Paper: the full-size viewer a click opens. Paper's note says a fit picture is
+    never taller than 60% of the window; no drawing shows one that tall, and the component
+    does not know the window, so that limit is not built.
 - [ ] **ChatTopBar**: effort / block name with the terminal and panel toggles.
   - States: with effort or without (Team lead); machine name present or absent; terminal button
     shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
