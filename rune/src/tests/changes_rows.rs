@@ -186,6 +186,28 @@ fn split_view_keys_cross_the_rows_blank_on_one_side() {
     assert!(focused(&rt, &first), "and Up comes back");
 }
 
+#[test]
+fn split_view_pages_to_the_nearest_line_on_its_side() {
+    let path = "src/paged.rs";
+    // The middle hunk has no old line, and the last starts with one that is new only.
+    let patch = "@@ -1 +1 @@\n one\n@@ -50,0 +51,1 @@\n+mid\n@@ -90 +92,2 @@\n+top\n end\n";
+    let (mut rt, target) = open_files(&[(path, patch.to_owned())]);
+    rt.update(|s, _| s.changes.split = true);
+    glide(&mut rt);
+    let base = model::item_key("diff-line", &target, path);
+    let focused = |rt: &Runtime<Shell>, key: &str| {
+        node(&tree(rt), key).is_some_and(|row| has_state(&row, "focused"))
+    };
+    let (first, last) = (format!("{base}:0:old:0"), format!("{base}:2:old:1"));
+    act(&mut rt, &first, Action::Focus);
+    press(&mut rt, Key::PageDown);
+    glide(&mut rt);
+    assert!(focused(&rt, &last), "Page Down lands on a line");
+    press(&mut rt, Key::PageUp);
+    glide(&mut rt);
+    assert!(focused(&rt, &first), "and so does Page Up");
+}
+
 /// Sideways, a line not built yet is already in range.
 #[test]
 fn the_widest_line_sets_the_sideways_range_before_it_is_built() {

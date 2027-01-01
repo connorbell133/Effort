@@ -7,7 +7,7 @@ use rune::tok::{Family, TextStyle};
 use rune::{El, GrowthSpec, Icon, Key, Mods, Span, TextEdit, Tx, col, icon, row, text, text_input};
 
 use super::patch_ink::{LineInk, Patch, Row, Side, What};
-use super::{Changes, Diff, File, Hunk, Kind, Line, Source, Status, hunks};
+use super::{Changes, Diff, File, Hunk, Kind, Line, Source, Status, hunks, split_rows};
 use crate::Shell;
 use crate::model::{Target, item_key};
 use crate::theme::{self, Palette, XS};
@@ -943,23 +943,29 @@ pub fn page_hunk(s: &Shell, down: bool, tx: &mut Tx) -> bool {
     let Ok(hunk) = hunk.parse::<usize>() else {
         return false;
     };
-    let next = if down {
-        hunk + 1
-    } else {
-        match hunk.checked_sub(1) {
-            Some(n) => n,
-            None => return true,
-        }
-    };
-    // Without this, a step past the last hunk would take focus when a later diff adds one.
-    let exists = s.changes.target.as_ref().is_some_and(|target| {
-        let files = s.changes.diff.iter().flat_map(|diff| &diff.files);
-        files
-            .filter(|file| item_key("diff-line", target, &file.path) == base)
-            .any(|file| next < hunks(&file.patch).len())
+    let file = s.changes.target.as_ref().and_then(|target| {
+        let mut files = s.changes.diff.iter().flat_map(|diff| &diff.files);
+        files.find(|file| item_key("diff-line", target, &file.path) == base)
     });
-    if exists {
-        reveal(format!("{base}:{next}:{side}:0"), tx);
+    let hunks = file.map_or(vec![], |file| hunks(&file.patch));
+    // A hunk's first line on this side: its top rows may be blank here, or all of them.
+    let line = |at: usize| {
+        let mut rows = split_rows(&hunks[at].lines).into_iter();
+        let n = match side {
+            "old" => rows.position(|(old, _)| old.is_some())?,
+            "new" => rows.position(|(_, new)| new.is_some())?,
+            _ => 0,
+        };
+        Some(format!("{base}:{at}:{side}:{n}"))
+    };
+    // Only a line that exists: a step past the last would take focus when a later diff adds one.
+    let next = if down {
+        (hunk + 1..hunks.len()).find_map(line)
+    } else {
+        (0..hunk.min(hunks.len())).rev().find_map(line)
+    };
+    if let Some(key) = next {
+        reveal(key, tx);
     }
     true
 }
