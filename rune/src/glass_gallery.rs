@@ -31,6 +31,7 @@ pub struct Gallery {
     reply: TextEdit,
     dictated: TextEdit,
     note: TextEdit,
+    reason: TextEdit,
 }
 
 impl Gallery {
@@ -41,6 +42,7 @@ impl Gallery {
             reply: TextEdit::default(),
             dictated: TextEdit::new("Use the per-line rule"),
             note: TextEdit::default(),
+            reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
         }
     }
 }
@@ -1389,7 +1391,7 @@ fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
 /// Paper's "Components · panel" sheet, group for group at the same offsets, then two columns
 /// for the panel's parts that Paper draws only on its States page, in the panels it draws them
 /// in.
-fn panel_page(theme: &Theme) -> Vec<El> {
+fn panel_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     let pane = |words: &str, lines: Vec<El>| {
         col()
             .gap(tokens::GAP)
@@ -2222,6 +2224,18 @@ fn panel_page(theme: &Theme) -> Vec<El> {
                 vec![panel::shell_details("pnpm test --watch", None, None, theme)],
             ),
             pane(
+                "Reject reason form, after Reject… is pressed",
+                vec![panel::reject_form(
+                    "gift-cards",
+                    field(&g.reason, "g-reject-reason", "What is missing?", |g| {
+                        &mut g.reason
+                    }),
+                    button("g-reject-cancel", "Cancel"),
+                    button("g-reject-send", "Send rejection"),
+                    theme,
+                )],
+            ),
+            pane(
                 "Loading placeholder",
                 vec![
                     panel::loading_placeholder(theme)
@@ -2243,7 +2257,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Controls => controls_page(g, &theme),
         Page::Overlays => overlays_page(&theme),
         Page::Rows => rows_page(g, &theme),
-        Page::Panel => panel_page(&theme),
+        Page::Panel => panel_page(g, &theme),
     };
     // The panel page keeps the margins of Paper's sheet, so the two pictures line up.
     let inset = match g.page {

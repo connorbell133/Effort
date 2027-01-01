@@ -58,8 +58,11 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   shown holding dictated text while the voice button listens.
 - [x] **Project picker rows**: a host header (status dot and name, such as "laptop · not
   reachable") and a project row with an amber count ("2 need you").
-- [ ] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
+- [x] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
   and "Send rejection". Shows in the panel after "Reject…".
+  - Not in Paper: the empty field (it keeps Rune's "What is missing?" placeholder), focus (the
+    border thickens in the text colour, as the search field's does), and whether the form
+    replaces the verdict line or sits under the report. Paper draws it alone in a panel.
 - [ ] **Changes filter field**: a file filter input with a clear button, inline above the list.
 - [x] **Report body**: title, paragraph, headings ("What changed", "Checked", "Not done") and dash
   bullets. Plain layers in Paper, not AgentText.
@@ -126,7 +129,8 @@ Everything that shows only after a press, hover or keystroke, with its contents 
 - [ ] **@ menu**, above the composer: a file name and its folder per row.
 - [ ] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
   several wait.
-- [ ] **Reject reason form**, in the panel after "Reject…".
+- **Reject reason form**, in the panel after "Reject…": ticked above, under "Drawn in Paper
+  with no component".
 - [ ] **Jump to latest**, while scrolled up: "Latest, 3 new".
 - [ ] **Confirm dialog** and **hover card**: components exist, but neither is placed on a current
   page. Build the component; where it opens is not in Paper.
@@ -320,6 +324,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Report body | States, "Panel · Report", the title and every line under it at the same height | glass-panel |
 | Shell details | States, "Panel · other states", "Details for a shell", the label, the command and both buttons at the same offsets | glass-panel |
 | Loading placeholder | States, "Panel · other states", "Details while loading", all ten bars at the same place and size | glass-panel |
+| Reject reason form | States, "Panel · Report, verdict states", "After you press Reject…", 380 by 158, the words, the field and both buttons at the same place | glass-panel |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210 | glass-panel-burst-changes, glass-panel-burst-changes-no-match |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
