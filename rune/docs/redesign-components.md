@@ -379,6 +379,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 | ChatImage | Components · chat, "Activity row": the opened picture (593 by 296.5) and a cell of the two-image grid (292.5 wide with its name), bar for bar; the tile on "Agent text and user bubble", 120 square | glass-chat |
+| ImageGrid | Components · chat, "Activity row": one picture, two halves and five at three to a row, every cell at the same place, the group 619 by 1321; two to a row on States, "Chat · states", "Images at 360 px" | glass-chat |
 | CodeBlock | Components · chat, "Code block and day divider", both blocks and the divider at the same place, 619 by 212.5 | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
@@ -496,9 +497,14 @@ One entry per Paper component, alphabetical.
   - States: note shown or hidden; any list of facts.
   - Uses: HoverCardFact.
 - [x] **HoverCardFact**: one label and value row in a hover card. One state.
-- [ ] **ImageGrid**: rows of chat images.
+- [x] **ImageGrid**: rows of chat images.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
+  - `images_per_row` is Paper's rule: one alone, two as halves, three to a row, two in a
+    narrow chat. Paper draws the narrow chat at 360 wide and does not say at what width a
+    chat counts as narrow, so the caller decides.
+  - The sheet draws one opened picture in a plain layer with the grid's insets; Rune uses the
+    grid with one picture to a row.
 - [x] **JumpToLatest**: a pill that jumps to the newest message. One state.
 - [x] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.

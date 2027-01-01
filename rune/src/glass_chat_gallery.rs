@@ -183,6 +183,27 @@ fn picture(key: &str, size: ImageSize, theme: &Theme) -> El {
     )
 }
 
+/// The first `count` of Paper's five sample pictures, as a grid. `narrow`: in a chat too
+/// narrow for three to a row.
+fn grid(key: &str, count: usize, narrow: bool, theme: &Theme) -> El {
+    const NAMES: [&str; 5] = [
+        "cart-summary.png",
+        "cart-empty.png",
+        "payment-form.png",
+        "payment-error.png",
+        "gift-card.png",
+    ];
+    let images = NAMES[..count].iter().map(|name| {
+        chat::chat_image(
+            picture(&format!("{key}-{name}"), ImageSize::Grid, theme),
+            ImageSize::Grid,
+            name,
+            theme,
+        )
+    });
+    chat::image_grid(images.collect(), chat::images_per_row(count, narrow))
+}
+
 fn activity_rows(theme: &Theme) -> El {
     let line = |key: &str, kind, label: &str, detail: &str, fold: &str| {
         activity(key, kind, label, detail, ("", ""), fold, false, theme)
@@ -235,18 +256,57 @@ fn activity_rows(theme: &Theme) -> El {
                 "v",
             ),
             // Paper draws the one opened picture in a plain layer, inset as a grid is.
-            row()
-                .pt(tokens::TIGHT)
-                .pb(tokens::GAP)
-                .pl(26.0)
-                .child(chat::chat_image(
+            chat::image_grid(
+                vec![chat::chat_image(
                     picture("fit", ImageSize::Fit, theme),
                     ImageSize::Fit,
                     "",
                     theme,
-                )),
+                )],
+                chat::images_per_row(1, false),
+            ),
+            line(
+                "images-2",
+                Activity::Image,
+                "Viewed 2 images",
+                "designs/, 410 KB",
+                "v",
+            ),
+            grid("two", 2, false, theme),
+            line(
+                "images-5",
+                Activity::Image,
+                "Viewed 5 images",
+                "designs/, 1.2 MB",
+                "v",
+            ),
+            grid("five", 5, false, theme),
             line("search", Activity::Search, "Search", "roundTax", ""),
         ],
+        theme,
+    )
+}
+
+/// "Chat · states", "Images at 360 px: two per row".
+fn narrow_images(theme: &Theme) -> El {
+    extra(
+        "narrow-images",
+        "Image grid in a narrow chat: two per row (States, \"Chat · states\", \"Images at 360 px\")",
+        358.0,
+        col()
+            .px(tokens::INDENT)
+            .pt(tokens::GAP)
+            .child(activity(
+                "narrow-images",
+                Activity::Image,
+                "Viewed 5 images",
+                "designs/, 1.2 MB",
+                ("", ""),
+                "v",
+                false,
+                theme,
+            ))
+            .child(grid("narrow", 5, true, theme)),
         theme,
     )
 }
@@ -542,6 +602,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         code_blocks(theme),
                         activity_steps(theme),
                         chat_images(theme),
+                        narrow_images(theme),
                     ]))
                     .child(column(vec![state_lines(theme), pinned_question(theme)])),
             ),
