@@ -1,0 +1,378 @@
+# Redesign component checklist
+
+Every component in the Paper file "Effort sidebar", read from the file's own component code. This
+is the list `AGENTS.md` ("Build the redesign from Paper, smallest parts first") asks for. Tick a
+box only when the Rune component exists in `src/ui/`, shows every state listed here in the gallery
+scene, and has been compared with its Paper drawing. Measurements are not copied here: read them
+from Paper when building, so they cannot go stale.
+
+Marks used below:
+
+- `[ ]` not built. `[~]` built, not yet checked against Paper. `[x]` built and checked.
+- **Not in Paper**: the thing is referred to but not drawn. Rune's current behaviour stays.
+
+## Build order
+
+Each layer uses only the ones before it. Within a layer, any order.
+
+1. Foundations: tokens, backdrop, glass.
+2. Marks: PixelSymbol, ModelMark, PullRequestMark, the icon set, the wordmark.
+3. Controls: AskButton, icon button, VoiceButton, SearchField, reply field, Meter, UsageRow,
+   SetupGuide, HealthLine, DetailRow, DayDivider, SectionHead, JumpToLatest, NoteRow.
+4. Overlays: Menu with MenuItem, MenuDivider and MenuCaption; RowMenu; filter menu; project picker;
+   UsageProvider and UsagePopover; ConfirmDialog; HoverCard; slash and @ menus; Changes more menu.
+5. Rows: TreeRow, AskCard, FoldLine, ZoneLabel, FooterBar, StateLine, EventRow, ActivityRow,
+   AnswerRow, WorkRow, FileRow, DiffLine and DiffBlock, CheckoutLane with LaneAgent, TaskBlock,
+   CodeBlock, ChatImage and ImageGrid, UserBubble, AgentText, Notice, PanelMessage, VerdictBar.
+6. Composites: AskPin, Composer, ChatTopBar, PanelTabs, EffortPanelTabs, ChangesSummary.
+7. Regions: GlassSidebar, ChatColumn, GlassPanel.
+8. Window.
+
+## Foundations
+
+- [~] **Colour tokens**. Built so far without: review, reading, chat tint, button, button text.
+- [~] **Text styles**: title 16 semibold, effort 15 semibold, row 14, menu 13, fact 12; system UI
+  font, Menlo for code.
+- [~] **Space and size**: gap 8, pad 12, indent 20, one-line row 26, control 28. The Rune build
+  uses 32 for its control height: recheck against each component.
+- [~] **Radii**: sm 4, row 6, lg 8, card 10, xl 12, panel 22. Built so far without: lg, xl.
+- [~] **Backdrop**: page colour under three radial lights (warm top right, cool left, deep bottom).
+  The Rune render shows rings: not yet matching.
+- [~] **Glass**: surface fill, 40 blur, hairline border, shadow.
+- [ ] **Appearance settings**: glass strength and chat tint are settings.
+- Rule for the right side of a row: two fixed 14 slots, pull request then model; an empty slot
+  stays empty; bursts show a model mark only when one burst in the effort runs a different model
+  than the effort, and then every burst in it shows one.
+- Not in Paper: focus rings, motion timings, tooltips, an icon sheet (icons are drawn inside each
+  component).
+
+## Drawn in Paper with no component
+
+These are on the Components, States or Screens pages as plain layers. Each needs a Rune component.
+
+- [~] **Reply field**: the inline field in an ask card ("Type a reply, then press Enter"), also
+  shown holding dictated text while the voice button listens.
+- [ ] **Project picker rows**: a host header (status dot and name, such as "laptop · not
+  reachable") and a project row with an amber count ("2 need you").
+- [ ] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
+  and "Send rejection". Shows in the panel after "Reject…".
+- [ ] **Changes filter field**: a file filter input with a clear button, inline above the list.
+- [ ] **Report body**: title, paragraph, headings ("What changed", "Checked", "Not done") and dash
+  bullets.
+- [ ] **Loading placeholder**: skeleton bars for a panel section, no words.
+- [ ] **Shell details**: "Command" label, the command in code, and two buttons ("Open
+  localhost:5173", "Stop").
+- [ ] **Subagent list**: a row per subagent with its model ("Explore checkout routes", "Haiku
+  4.5") and a "3 finished" fold.
+- [ ] **Setup fold**: the "Setup" line that opens to Started by and Folder.
+- [ ] **Handoff text**: the handoff body under the Notes tab's "Handoff" head, with "Copy" and
+  "Rewrite".
+- [ ] **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM".
+- [ ] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary").
+
+## On-demand surfaces
+
+Everything that shows only after a press, hover or keystroke, with its contents as drawn.
+
+- [ ] **Filter menu**, from the Efforts filter button, beside the sidebar: "Show" "All ›"; "Sort
+  by" "Status ›"; divider; "Top-level bursts only" (check mark); divider; "Reset to defaults".
+  - Not in Paper: the "Show" and "Sort by" submenus.
+- [ ] **Burst and Team lead row menu**, from a row's more button: "Open in Rex", "Copy block id".
+- [ ] **Effort row menu**: "New burst…", "Effort settings…", "Doctor", divider, "Sweep finished
+  work…", "Archive effort…" (red).
+- [ ] **Project picker**, from the project name: host "studio"; "storefront" (checked);
+  "marketing-site" "2 need you"; host "laptop · not reachable"; "mobile-app"; divider; "Add
+  project…".
+- [ ] **Usage popover**, from the footer ring: "Usage" and "Choose what shows here"; then one
+  block per provider with its plan and rows: Claude (5-hour, Weekly), Codex (5-hour, Weekly),
+  Vercel AI Gateway, pay as you go ("This month" against a budget, then a line per model).
+- [ ] **Changes more menu**: "Expand all files", "Wrap long lines" (check mark), divider, "Split
+  view".
+- [ ] **Slash menu**, above the composer while typing "/": a command and what it does per row.
+- [ ] **@ menu**, above the composer: a file name and its folder per row.
+- [ ] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
+  several wait.
+- [ ] **Reject reason form**, in the panel after "Reject…".
+- [ ] **Jump to latest**, while scrolled up: "Latest, 3 new".
+- [ ] **Confirm dialog** and **hover card**: components exist, but neither is placed on a current
+  page. Build the component; where it opens is not in Paper.
+- Not in Paper: model picker, effort-level picker, the composer's attach menu, the full-size image
+  viewer, Settings, Hosts, the opened terminal, New burst, New effort, Effort settings, Doctor,
+  Add project, "Choose what shows here", sweep and archive confirmations, tooltips, toasts, the
+  ready-to-merge notification, the collapsed sidebar. Rune's current behaviour stays for each.
+
+## States drawn
+
+Words are as drawn. Each is a state of a component above, listed so none is skipped.
+
+Chat:
+
+- [ ] New Team lead: "Ask the Team lead" / "It knows every effort in storefront and can start one
+  for you."
+- [ ] Load failed: "This conversation did not load" / "The engine answered, but the transcript
+  could not be read. Nothing was lost." "Try again", "Open terminal". Composer: "Sending is off
+  until this loads".
+- [ ] Engine stopped, empty chat: "The engine is not running" / "Nothing new shows here until it
+  starts. Your draft is kept." "Start the engine". Composer: "Sends when the engine starts".
+- [ ] Engine stopped, chat kept: "The engine on this Mac stopped" / "This is the chat as of 3:10
+  PM. Nothing new will show until it starts." Composer: "You can send again once the engine is
+  running."
+- [ ] Host unreachable: "studio is not answering" / "Last heard from it at 2:41 PM. Effort keeps
+  trying every 10 seconds." "Try now", "Hosts". Composer: "Sending is off: studio is unreachable".
+- [ ] Agent exited: "Exited" "code 1 at 3:02 PM" "Restart" "Terminal". Composer: "Sends after a
+  restart".
+- [ ] Finished: "Finished" "2:31 PM, accepted" "Report".
+- [ ] Closed, read-only: "Closed" "Dec 28. Read-only." "Report", in place of the composer.
+- [ ] Shell running: "Running" "pnpm dev, localhost:5173" "Stop".
+- [ ] Just started: "Starting" "Its first step will show here".
+- [ ] Send failed: "Not sent: the host did not answer" "Retry" "Discard".
+- [ ] Unconfirmed burst: "This Mac has not confirmed the burst totals-rounding" / "It may have
+  started. Check Checkouts before you start it again." "Check again", "Dismiss".
+- [ ] Low context: "12% left" "Compact".
+- [ ] A running turn as one live line; opened to its steps; a finished turn opened.
+- [ ] Images: one full width, two as halves, three per row; two per row in a narrow chat.
+
+Panel:
+
+- [ ] Loading: skeleton bars.
+- [ ] Did not load: "Details for cart-summary did not load" / "Check that the Effort engine is
+  running, then try again." "Try again".
+- [ ] Filter matches nothing: "0 of 4 files" / "No changed file matches “README”" / "The filter
+  looks at file names and folders." "Clear filter".
+- [ ] Stale data: "GitHub did not answer" "Data is 40m old" "Try again".
+- [ ] Shell details; a just-started burst (Task and Setup only); no changes ("None").
+- [ ] Details for a working burst, a merge waiting (amber "Open pull request") and merged (purple).
+- [ ] Report with each verdict: not judged, accepted, rejected, no orchestrator, you accepted, you
+  rejected.
+- [ ] Orchestrator tabs: Details, Checkouts, Work, Notes.
+
+Sidebar:
+
+- [~] In use: an effort selected and open, others closed with a second line.
+- [ ] A merge is waiting: the burst's row says "Ready to merge" and the ring is amber.
+- [ ] Usage popover open.
+- [~] Engine stopped: "Engine stopped" "Start it".
+- Not in Paper: sidebar loading, an empty project or first run, no efforts, search with no
+  results, usage loading or failing, empty Notes, Work and Checkouts tabs.
+
+## Where Paper disagrees with itself
+
+Settle each from the newer drawing (Screens and States over the Components sheet) when building.
+
+- Queue labels: the Components sheet says "Queued"; Screens and States say "Next" and "Then".
+- Context: the burst panel says "Used 62%", the orchestrator panel "64% left", the composer "12%
+  left" and "12% context left".
+- The effort row menu has two lists; the longer one, on the orchestrator tabs drawing, is newer.
+- PullRequestMark draws open, failed and ready alike, as decided; only the row's note tells them
+  apart.
+- MenuItem's radius is 5, between the row (6) and small (4) tokens.
+- RowMenu's shadow is a raw colour, darker than the shadow token.
+
+## Components
+
+One entry per Paper component, alphabetical.
+
+### A to C
+
+- [ ] **ActivityRow**: one-line row for a tool call, turn summary, kickoff or thinking.
+  - States: icon command, read, image, edit, search, summary, brief, thinking; fold none, closed,
+    open; added and removed counts each present or absent; live or not (brighter icon and label).
+  - On demand: a folded row opens to tool rows, a picture or a diff; a live row to the steps so far.
+- [ ] **AgentText**: the agent's message as plain text, no bubble. One state.
+  - Not in Paper: markdown (headings, lists, links, tables). Rune's current rendering stays.
+- [ ] **AnswerRow**: one selectable answer with its key, label and note.
+  - States: rest, picked; note present or absent.
+- [ ] **AskButton**: small answer or action button.
+  - States: tone primary, secondary, text, needs, finished, failed.
+- [~] **AskCard**: sidebar card for a block that is asking.
+  - States: owner burst, effort; model claude, codex, none; any content in its slot (answer
+    buttons, or the reply field with VoiceButton and text buttons).
+  - Uses: PixelSymbol, ModelMark, AskButton.
+  - Built so far without: owner effort.
+- [ ] **AskPin**: the question pinned above the composer until answered.
+  - States: kind burst, effort, lead; detail, code box, stepper ("1 of 3") and answers each present
+    or absent; attached to the composer (flat bottom corners) or not.
+  - Uses: PixelSymbol, AnswerRow. Icons: chevron left and right.
+- [ ] **CenterPanel**: frosted container for the centre of the window.
+  - States: fixed height or fit to content.
+- [ ] **ChangesSummary**: header of a changes list.
+  - States: added, removed, compared line and divider each present or absent; filter off, on; more
+    rest, open, none.
+  - On demand: the more menu and the filter field.
+  - Not in Paper: the filter field itself.
+- [ ] **ChatColumn**: the whole chat: top bar, timeline, composer area.
+  - States: framed or unframed; fixed height or fit; reading width (820).
+  - Uses: ChatTopBar, UserBubble, AgentText, ActivityRow, Composer.
+- [ ] **ChatImage**: a picture in the chat.
+  - States: size fit (full row), grid (share of a row), tile (120 square); file name present or
+    absent.
+  - Not in Paper: the full-size viewer a click opens.
+- [ ] **ChatTopBar**: effort / block name with the terminal and panel toggles.
+  - States: with effort or without (Team lead); machine name present or absent; terminal button
+    shown or hidden; panel toggle lit or not. The `view` switch is retired: do not build it.
+- [ ] **CheckoutLane**: one checkout (branch) row with its agents and pull request facts.
+  - States: fork line or main-checkout mark; finished or not; agents, trouble word, changes and
+    number each present or absent; pull request none, open, failed, ready, merged.
+  - Uses: PullRequestMark, LaneAgent.
+- [ ] **CodeBlock**: code or shell output.
+  - States: with the language header and copy button, or without (a shell's screen).
+  - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code.
+- [ ] **Composer**: message box with queue, reason line and controls.
+  - States: idle, ready, working (Stop); empty or with a draft; one queued message, or two
+    ("Next", "Then"); reason line present or absent; low-context text with or without its action;
+    joined to a pin above (flat top corners) or not; model claude, codex.
+  - Uses: ModelMark, VoiceButton. Icons: remove, attach, send.
+  - Not in Paper: the model picker menu, the attach picker, file chips, slash and @ menus.
+- [ ] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
+  - Not in Paper: a scrim behind it.
+
+### D to M
+
+- [ ] **DayDivider**: a date and time label between two rules. One state.
+- [ ] **DetailRow**: a label and value pair.
+  - States: value in monospace or plain.
+- [ ] **DiffBlock**: a bordered box of diff lines. One state.
+  - Uses: DiffLine.
+- [ ] **DiffLine**: one line of a diff.
+  - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
+- [ ] **EffortPanelTabs**: the orchestrator panel's tab row.
+  - States: open tab details, checkouts, work, notes.
+- [ ] **EventRow**: a one-line log of what a block did.
+  - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
+    present or absent; link (Brief, Report) with chevron present or absent.
+  - Uses: PixelSymbol.
+- [ ] **FileRow**: a changed file with a fold chevron and line counts.
+  - States: closed, open; change edited, new, deleted; each count present or absent.
+- [~] **FoldLine**: the toggles for finished bursts and shells under an effort.
+  - States: finished only, shells only, both; open none, finished, shells.
+- [~] **FooterBar**: the sidebar's bottom bar.
+  - States: Project link shown or hidden; usage ring none, ok, low, open.
+  - On demand: the ring opens the UsagePopover.
+  - Built so far without: the usage ring.
+- [ ] **GlassPanel**: the right panel's glass shell.
+  - States: framed or unframed.
+- [~] **GlassSidebar**: the whole left sidebar.
+  - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
+    shown or hidden.
+  - Uses: SearchField, TreeRow, ZoneLabel, SetupGuide, FooterBar, HealthLine. Icons: collapse
+    sidebar, chevron down, wordmark.
+  - On demand: the project chevron opens the project menu.
+  - Built so far without: the collapse button, unframed.
+- [~] **HealthLine**: a failure strip above the sidebar footer.
+  - States: with or without the action.
+- [ ] **HoverCard**: a detail card for a block.
+  - States: note shown or hidden; any list of facts.
+  - Uses: HoverCardFact.
+- [ ] **HoverCardFact**: one label and value row in a hover card. One state.
+- [ ] **ImageGrid**: rows of chat images.
+  - States: one, two or three per row; a short last row.
+  - Uses: ChatImage.
+- [ ] **JumpToLatest**: a pill that jumps to the newest message. One state.
+- [ ] **LaneAgent**: the block working in a checkout.
+  - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
+  - Uses: PixelSymbol.
+- [ ] **Menu**: the popup menu container.
+  - States: width. Holds MenuItem, MenuDivider, MenuCaption.
+- [ ] **MenuCaption**: a section heading in a menu. One state.
+- [ ] **MenuDivider**: a separator in a menu. One state.
+- [ ] **MenuItem**: one menu row.
+  - States: rest, hover; note, shortcut and check mark each present or absent; monospace label;
+    danger (red label).
+  - Not in Paper: disabled, submenu, leading icon.
+- [ ] **Meter**: a usage-limit bar with a label and value.
+  - States: normal, low (amber).
+
+### M to S
+
+- [~] **ModelMark**: the mark for the harness that runs a row.
+  - States: claude, codex, none (an empty slot that keeps the column).
+  - Not in Paper: OpenCode and other harnesses. Rune's current marks stay for those.
+- [ ] **NoteRow**: a timestamped note, or the "Add a note…" field.
+  - States: written note; empty field.
+  - Not in Paper: the field while typing or focused.
+- [ ] **Notice**: a centred empty or blocked state.
+  - States: symbol none, burst, effort, lead; no button, one, or two.
+  - Uses: PixelSymbol, AskButton.
+- [ ] **PanelMessage**: a left-aligned load or error message in a panel.
+  - States: text shown or hidden; button shown or hidden.
+  - Uses: AskButton.
+- [ ] **PanelTabs**: the right panel's tab strip.
+  - States: burst (Details, Changes with count, Report when there is one, collapse button) or
+    effort (Details, Checkouts, Work, Notes); each tab open or not.
+- [~] **PixelSymbol**: the 8 by 8 pixel status symbol.
+  - States: kind burst (circle), effort (lane), lead (rhombus); status running (dithered), asks,
+    failed (cross cut out), unseen, waiting, idle.
+  - Not in Paper: the motion of a running symbol. Paper calls it "dithered, moving" but draws one
+    still frame; the Rune build steps the dither through eight frames.
+- [~] **PullRequestMark**: a pull request state mark.
+  - States: open, failed and ready (drawn alike); merged (purple merge curve); none (empty slot).
+- [ ] **RowMenu**: the menu of a row's actions.
+  - States: burst and Team lead ("Open in Rex", "Copy block id"); effort ("Sweep finished work…",
+    "Archive effort…").
+  - Uses: MenuItem.
+- [~] **SearchField**: the sidebar's search box.
+  - States: placeholder only.
+  - Not in Paper: typed text, focus, clear.
+- [ ] **SectionHead**: a section title with an optional note and text action.
+  - States: note present or absent; action present or absent.
+- [~] **SetupGuide**: the setup progress card.
+  - States: any count of steps done, from none to all.
+- **SampleSidebar**: not a component to build. It is the reference arrangement of the sidebar on
+  the storefront story, and the order to assemble in: Team lead (fold open) with dependency-bump
+  and flaky-tests; the Efforts label; Checkout redesign (asks, "Asks to run a command") with the
+  gift-cards ask card ("Reply…" and the voice button), payment-form, promo-codes, cart-summary,
+  gift-cards-tests and the fold line; then Onboarding emails, Mobile nav and Search filters,
+  closed. Footer: health line when the engine is stopped, setup guide, footer bar with the usage
+  ring low.
+- **Retired, do not build**: Sidebar, SidebarRow, SidebarSection and RowSymbol are placed only on
+  the "Old:" pages.
+
+### S to Z
+
+- [ ] **StateLine**: one line with a block's state (symbol, word, detail) and up to two text actions.
+  - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle (word is
+    amber for asks, red for failed, green for unseen, else text); action present or absent; second
+    action present or absent.
+  - Uses: PixelSymbol.
+- [ ] **TaskBlock**: label, task text and done condition for what a block was asked to do.
+  - States: plain text or code (monospace); finish line present or absent.
+- [~] **TreeRow**: one sidebar tree row.
+  - States: kind burst, effort, lead, summary, shell; status running, asks, failed, unseen, waiting,
+    idle; nested or not; note present or absent; owner present or absent (burst and shell only);
+    pull request open, failed, ready, merged, none; model claude, codex, none; fold none, open,
+    closed; rest, hover, selected; shell port present or absent.
+  - Uses: PixelSymbol, PullRequestMark, ModelMark. Icons: terminal, chevron down and right, more.
+  - On demand: hover swaps the model mark (or port) for the more button, which opens the row menu.
+  - Built so far without: kind summary, the hover more button.
+- [ ] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
+  - States: width; one UsageProvider per provider. Header "Usage" and the link "Choose what shows
+    here".
+  - Uses: UsageProvider, UsageRow.
+  - Not in Paper: what "Choose what shows here" opens.
+- [ ] **UsageProvider**: one provider's block inside the usage popover.
+  - States: mark claude, codex, none (plain square); divider above present or absent.
+  - Uses: ModelMark, UsageRow.
+- [ ] **UsageRow**: one limit or spend line with an optional bar.
+  - States: normal or low (amber value and bar); bar shown when fill is above 0, hidden at 0.
+- [ ] **UserBubble**: a message the user sent.
+  - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
+  - Uses: ChatImage.
+- [ ] **VerdictBar**: the verdict on a burst, with override buttons.
+  - States: waiting (Accept, Reject…); accepted (Reject…); rejected (none); none, no orchestrator
+    (Accept, Reject…); you accepted (Reject…); you rejected (none).
+  - Uses: AskButton.
+  - Not in Paper: what "Reject…" opens.
+- [~] **VoiceButton**: bare microphone that toggles dictation.
+  - States: rest, listening (filled capsule, text colour).
+  - Built so far without: listening.
+- [ ] **Window**: the whole window: sidebar, chat column, optional right panel.
+  - States: panel open or closed.
+  - Uses: GlassSidebar, ChatColumn, ChatTopBar, GlassPanel, PanelTabs.
+- [ ] **WorkRow**: a pull request or ticket row with status and an optional action button.
+  - States: kind ticket, pull request; tone plain, needs, failed, merged; linked ticket present or
+    absent; action button present or absent.
+  - Uses: PullRequestMark, AskButton. Icon: ticket.
+- [~] **ZoneLabel**: hairline and heading with optional filter, add and fold controls.
+  - States: filter none, off, on; add present or absent; fold none, open, closed.
+  - On demand: the filter button opens the filter menu; the plus opens the new-effort form.
+  - Built so far without: fold.
