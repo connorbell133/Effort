@@ -376,6 +376,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
+| EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
 
 ## Components
 
@@ -448,10 +449,13 @@ One entry per Paper component, alphabetical.
   - Compared with plain lines only: no drawing puts numbered lines in a block.
 - [x] **DiffLine**: one line of a diff.
   - States: full (numbered, coloured) or plain (in chat); change same, added, removed.
-- [ ] **EventRow**: a one-line log of what a block did.
+- [x] **EventRow**: a one-line log of what a block did.
   - States: kind burst, effort, lead; status running, asks, failed, unseen, waiting, idle; note
     present or absent; link (Brief, Report) with chevron present or absent.
   - Uses: PixelSymbol.
+  - The sheet draws bursts only, and no waiting row. The link and its chevron are the button;
+    the row is not pressable: Paper gives it a radius but no press. A note too long for the
+    row is cut a few points earlier than in Paper, which keeps the space before its "…".
 - [x] **FileRow**: a changed file with a fold chevron and line counts.
   - States: closed, open; change edited, new, deleted; each count present or absent.
   - Not in Paper, kept from Rune: the whole row is the button that folds it, a closed row takes

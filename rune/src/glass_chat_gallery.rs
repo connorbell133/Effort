@@ -97,6 +97,75 @@ fn state_lines(theme: &Theme) -> El {
     )
 }
 
+fn event_rows(theme: &Theme) -> El {
+    let line = |at: u8, status, name: &str, event: &str, note: &str, link: &'static str, time| {
+        chat::event_row(
+            &chat::EventRow {
+                kind: PixelKind::Burst,
+                status,
+                name,
+                event,
+                note,
+                time,
+            },
+            (!link.is_empty()).then(|| (button(&format!("g-event-{at}"), link), link)),
+            theme,
+        )
+    };
+    group(
+        "Event row",
+        "What a burst did, in the orchestrator chat. Only a block's latest row shows its live state.",
+        vec![
+            line(
+                0,
+                PixelStatus::Running,
+                "cart-summary",
+                "started",
+                "",
+                "Brief",
+                "1:52 PM",
+            ),
+            line(
+                1,
+                PixelStatus::Asks,
+                "gift-cards",
+                "asked you",
+                "Refund to store credit now, or wait for the payments API?",
+                "",
+                "2:14 PM",
+            ),
+            line(
+                2,
+                PixelStatus::Unseen,
+                "payment-form",
+                "reported done",
+                "Form rebuilt on the new fields, 22 tests pass",
+                "Report",
+                "2:31 PM",
+            ),
+            line(
+                3,
+                PixelStatus::Failed,
+                "promo-codes",
+                "failed",
+                "Exited with code 1",
+                "",
+                "2:40 PM",
+            ),
+            line(
+                4,
+                PixelStatus::Idle,
+                "payment-form",
+                "started",
+                "",
+                "Brief",
+                "1:52 PM",
+            ),
+        ],
+        theme,
+    )
+}
+
 /// The sheet: a title, then the timeline's parts on the left and the composer's on the right.
 pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
     let column = |groups: Vec<El>| {
@@ -131,7 +200,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
             .child(
                 row()
                     .items_start()
-                    .child(column(vec![]))
+                    .child(column(vec![event_rows(theme)]))
                     .child(column(vec![state_lines(theme)])),
             ),
     ]
