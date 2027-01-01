@@ -14,6 +14,12 @@ pub enum Frame {
     Window,
 }
 
+/// How wide the timeline's rows are in a chat `chat` points wide, inside its border if it has
+/// one: what an image grid is given.
+pub fn timeline_width(chat: f32) -> f32 {
+    chat.min(tokens::READING_W) - 2.0 * tokens::INDENT
+}
+
 /// The whole chat: the top bar, the timeline, and what is pinned under it. `timeline` is the
 /// caller's pane holding the messages, oldest first; `foot` is a pinned question, notice or
 /// menu, then the composer. The timeline and the foot are never wider than the reading width,

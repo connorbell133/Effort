@@ -84,7 +84,8 @@ fn step(
     activity(key, kind, label, detail, counts, fold, false, theme)
 }
 
-fn burst_working(g: &Gallery, theme: &Theme) -> Parts {
+/// The chat of "Window · burst working", in a chat `width` wide.
+fn burst_working(g: &Gallery, width: f32, theme: &Theme) -> Parts {
     let timeline = vec![
         step(
             "kickoff",
@@ -125,7 +126,7 @@ fn burst_working(g: &Gallery, theme: &Theme) -> Parts {
             "v",
             theme,
         ),
-        grid("designs", 5, false, theme),
+        grid("designs", 5, chat::timeline_width(width), theme),
         step(
             "edit-totals",
             Activity::Edit,
@@ -223,7 +224,7 @@ fn foot_box(g: &Gallery, says: MessageBox, theme: &Theme) -> El {
 const CART: &str = "Message cart-summary…";
 const ROUNDED: &str = "Totals now round to cents before tax. Both test suites pass.";
 
-fn turn(scene: Scene, g: &Gallery, theme: &Theme) -> Parts {
+fn turn(scene: Scene, g: &Gallery, width: f32, theme: &Theme) -> Parts {
     let asked = || chat::user_bubble("Round the totals to cents before tax.", None, None, theme);
     let working = |placeholder| MessageBox {
         placeholder,
@@ -473,7 +474,7 @@ fn turn(scene: Scene, g: &Gallery, theme: &Theme) -> Parts {
             vec![foot_box(g, working("Message totals-rounding…"), theme)],
             theme,
         ),
-        Scene::BurstWorking => burst_working(g, theme),
+        Scene::BurstWorking => burst_working(g, width, theme),
         _ => state(scene, g, theme),
     }
 }
@@ -729,7 +730,8 @@ fn state(scene: Scene, g: &Gallery, theme: &Theme) -> Parts {
                     "v",
                     theme,
                 ),
-                grid("designs", 5, true, theme),
+                // The card's inside: its border takes a point on each side.
+                grid("designs", 5, chat::timeline_width(358.0), theme),
             ],
             vec![foot_box(g, working, theme)],
         ),
@@ -760,7 +762,8 @@ pub fn show(shell: &mut crate::Shell, scene: Scene) {
 }
 
 pub fn view(scene: Scene, g: &Gallery, window: [f32; 2], theme: &Theme) -> El {
-    let (frame, bar, timeline, foot) = turn(scene, g, theme);
+    // Only the window's chat is as wide as the window; a card says how wide it is.
+    let (frame, bar, timeline, foot) = turn(scene, g, window[0], theme);
     let column = chat::chat_column(frame, bar, col().children(timeline), foot, theme)
         .key("glass-chat-column");
     let room = row().w_full().h_full().items_start();

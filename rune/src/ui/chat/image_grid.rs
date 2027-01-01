@@ -6,17 +6,27 @@ use crate::ui::tokens;
 /// the activity row above: that row's inset, its icon and the gap after it.
 const IMAGE_INDENT: f32 = tokens::TIGHT + tokens::MARK + tokens::GAP;
 
-/// How many pictures share a row: one alone is full width, two are halves, and more sit three
-/// to a row, or two in a chat too narrow for three.
-pub fn images_per_row(count: usize, narrow: bool) -> usize {
-    count.clamp(1, if narrow { 2 } else { 3 })
+/// How many of `count` pictures share a row of a grid given `width` points, its indent
+/// included: one alone is full width, two are halves, and more sit three to a row while each
+/// is at least `IMAGE_MIN_W` wide, otherwise two.
+fn images_per_row(count: usize, width: f32) -> usize {
+    let of_three = (width - IMAGE_INDENT - 2.0 * tokens::GAP) / 3.0;
+    count.clamp(
+        1,
+        if of_three >= tokens::IMAGE_MIN_W {
+            3
+        } else {
+            2
+        },
+    )
 }
 
-/// The pictures of one activity row, `per_row` to a row in the order they were viewed. A short
-/// last row keeps its pictures the size of the others. `images` are grid-size ChatImages, or
-/// one at fit size.
-pub fn image_grid(images: Vec<El>, per_row: usize) -> El {
-    let per_row = per_row.max(1);
+/// The pictures of one activity row, in the order they were viewed, as many to a row as
+/// `images_per_row` says for the `width` the grid is given (the timeline's, see
+/// `timeline_width`). A short last row keeps its pictures the size of the others. `images` are
+/// grid-size ChatImages, or one at fit size.
+pub fn image_grid(images: Vec<El>, width: f32) -> El {
+    let per_row = images_per_row(images.len(), width);
     let mut rows = Vec::new();
     let mut images = images.into_iter().peekable();
     while images.peek().is_some() {
@@ -39,13 +49,26 @@ pub fn image_grid(images: Vec<El>, per_row: usize) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::images_per_row;
+    use super::{IMAGE_INDENT, images_per_row};
+    use crate::ui::chat::timeline_width;
+    use crate::ui::tokens;
 
     #[test]
     fn one_is_alone_two_are_halves_and_more_sit_three_to_a_row() {
-        let wide: Vec<usize> = (0..=5).map(|count| images_per_row(count, false)).collect();
+        let wide: Vec<usize> = (0..=5).map(|count| images_per_row(count, 780.0)).collect();
         assert_eq!(wide, [1, 1, 2, 3, 3, 3]);
-        let narrow: Vec<usize> = (0..=5).map(|count| images_per_row(count, true)).collect();
+        let narrow: Vec<usize> = (0..=5).map(|count| images_per_row(count, 318.0)).collect();
         assert_eq!(narrow, [1, 1, 2, 2, 2, 2]);
+    }
+
+    /// The rule is the picture's width, not the chat's: three to a row down to pictures 160
+    /// wide, then two.
+    #[test]
+    fn a_chat_holds_three_pictures_to_a_row_while_each_is_160_wide() {
+        assert_eq!(images_per_row(5, timeline_width(820.0)), 3);
+        assert_eq!(images_per_row(5, timeline_width(360.0)), 2);
+        let three_at_160 = IMAGE_INDENT + 3.0 * tokens::IMAGE_MIN_W + 2.0 * tokens::GAP;
+        assert_eq!(images_per_row(5, three_at_160), 3);
+        assert_eq!(images_per_row(5, three_at_160 - 1.0), 2);
     }
 }

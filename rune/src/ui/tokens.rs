@@ -190,6 +190,9 @@ pub const SIDEBAR_W: f32 = 332.0;
 pub const PANEL_W: f32 = 380.0;
 /// The widest the chat's timeline and composer get: the reading width.
 pub const READING_W: f32 = 820.0;
+/// The narrowest a picture in a grid of three gets. Where three to a row would be narrower,
+/// the grid holds two.
+pub const IMAGE_MIN_W: f32 = 160.0;
 
 // Radii.
 pub const RADIUS_SMALL: f32 = 4.0;

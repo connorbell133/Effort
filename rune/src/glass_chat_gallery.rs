@@ -18,6 +18,8 @@ use crate::ui::tokens::{self, Theme};
 
 /// The sheet is this wide in Paper; its two columns share it.
 pub const SHEET_W: f32 = 1320.0;
+/// How wide a group of the sheet is: half the sheet inside its border, less a column's insets.
+const GROUP_W: f32 = (SHEET_W - 2.0 * surface::EDGE) / 2.0 - 2.0 * tokens::INDENT;
 
 /// A group of the sheet: its name and what it is for on one line, then its samples. Keyed by
 /// its name, so its box can be cut out of a picture.
@@ -187,9 +189,8 @@ fn picture(key: &str, size: ImageSize, theme: &Theme) -> El {
     )
 }
 
-/// The first `count` of Paper's five sample pictures, as a grid. `narrow`: in a chat too
-/// narrow for three to a row.
-pub(crate) fn grid(key: &str, count: usize, narrow: bool, theme: &Theme) -> El {
+/// The first `count` of Paper's five sample pictures, as a grid in a timeline `width` wide.
+pub(crate) fn grid(key: &str, count: usize, width: f32, theme: &Theme) -> El {
     const NAMES: [&str; 5] = [
         "cart-summary.png",
         "cart-empty.png",
@@ -205,7 +206,7 @@ pub(crate) fn grid(key: &str, count: usize, narrow: bool, theme: &Theme) -> El {
             theme,
         )
     });
-    chat::image_grid(images.collect(), chat::images_per_row(count, narrow))
+    chat::image_grid(images.collect(), width)
 }
 
 fn activity_rows(theme: &Theme) -> El {
@@ -267,7 +268,7 @@ fn activity_rows(theme: &Theme) -> El {
                     "",
                     theme,
                 )],
-                chat::images_per_row(1, false),
+                GROUP_W,
             ),
             line(
                 "images-2",
@@ -276,7 +277,7 @@ fn activity_rows(theme: &Theme) -> El {
                 "designs/, 410 KB",
                 "v",
             ),
-            grid("two", 2, false, theme),
+            grid("two", 2, GROUP_W, theme),
             line(
                 "images-5",
                 Activity::Image,
@@ -284,7 +285,7 @@ fn activity_rows(theme: &Theme) -> El {
                 "designs/, 1.2 MB",
                 "v",
             ),
-            grid("five", 5, false, theme),
+            grid("five", 5, GROUP_W, theme),
             line("search", Activity::Search, "Search", "roundTax", ""),
         ],
         theme,
@@ -310,7 +311,7 @@ fn narrow_images(theme: &Theme) -> El {
                 false,
                 theme,
             ))
-            .child(grid("narrow", 5, true, theme)),
+            .child(grid("narrow", 5, chat::timeline_width(358.0), theme)),
         theme,
     )
 }

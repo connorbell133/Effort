@@ -322,6 +322,9 @@ here, also where it differs from a drawing.
 - A filter that matches nothing: the filter field stays above the "No changed file matches"
   message, so the filter can be changed where it was typed. This differs from Paper, whose
   drawing of that state has no field: Rune's panel is 32 taller than the drawing, 380 by 242.
+- Narrow chat images: a grid holds three pictures to a row while each is at least 160 wide,
+  otherwise two. The rule is the picture's width, not a fixed chat width. Both of Paper's
+  drawings (three at 820, two at 360) follow from it.
 - Long code lines: a code block never wraps a line. One too long for the block scrolls
   sideways inside it. Paper draws no such line.
 - Composer focus: while focus is in the composer its border goes from the field line's colour
@@ -573,9 +576,12 @@ One entry per Paper component, alphabetical.
 - [x] **ImageGrid**: rows of chat images.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
-  - `images_per_row` is Paper's rule: one alone, two as halves, three to a row, two in a
-    narrow chat. Paper draws the narrow chat at 360 wide and does not say at what width a
-    chat counts as narrow, so the caller decides.
+  - One picture alone is full width, two are halves, more sit three to a row, and two to a
+    row in a narrow chat. Paper draws the narrow chat at 360 wide and does not say at what
+    width a chat counts as narrow. The maintainer decided it by the picture, not the chat:
+    three to a row while each picture is at least 160 wide (the token `IMAGE_MIN_W`),
+    otherwise two. The grid works it out from the width its caller gives it
+    (`timeline_width`), and a test keeps an 820-wide chat at three and a 360-wide one at two.
   - The sheet draws one opened picture in a plain layer with the grid's insets; Rune uses the
     grid with one picture to a row.
 - [x] **JumpToLatest**: a pill that jumps to the newest message. One state.
