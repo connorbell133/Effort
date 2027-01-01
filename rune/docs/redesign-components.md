@@ -204,6 +204,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | JumpToLatest | Components · chat, "Jump to latest" | glass-controls |
 | NoteRow | States, "Panel · orchestrator tabs", Notes | glass-controls |
 | SectionHead | States, "Panel · orchestrator tabs", Notes | glass-controls |
+| TreeRow | Components · sidebar, "Rows", all 17 rows at the same offsets; summary on Screens, "Window · burst working" | glass-rows |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -385,14 +386,16 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol.
 - [ ] **TaskBlock**: label, task text and done condition for what a block was asked to do.
   - States: plain text or code (monospace); finish line present or absent.
-- [~] **TreeRow**: one sidebar tree row.
+- [x] **TreeRow**: one sidebar tree row.
   - States: kind burst, effort, lead, summary, shell; status running, asks, failed, unseen, waiting,
     idle; nested or not; note present or absent; owner present or absent (burst and shell only);
     pull request open, failed, ready, merged, none; model claude, codex, none; fold none, open,
     closed; rest, hover, selected; shell port present or absent.
   - Uses: PixelSymbol, PullRequestMark, ModelMark. Icons: terminal, chevron down and right, more.
   - On demand: hover swaps the model mark (or port) for the more button, which opens the row menu.
-  - Built so far without: kind summary, the hover more button.
+  - Not in Paper: the chevron and the more button are 22-point buttons over their 14-point
+    slots, so they can be pressed and focused; nothing moves. The summary kind is drawn only in
+    the burst panel's Subagents.
 - [x] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
   - States: width; one UsageProvider per provider. Header "Usage" and the link "Choose what shows
     here".

@@ -9,8 +9,9 @@ use crate::Shell;
 use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
 use crate::ui::menus::{self, Item};
+use crate::ui::sidebar::{self, RowKind, TreeRow, TreeRowParts};
 use crate::ui::tokens::{self, Theme};
-use crate::ui::{chat, panel, popovers, sidebar, surface};
+use crate::ui::{chat, panel, popovers, surface};
 
 /// Which layer of the list the gallery shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub enum Page {
     Marks,
     Controls,
     Overlays,
+    Rows,
 }
 
 /// The gallery's page and what has been typed into its sample fields.
@@ -977,6 +979,193 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
     vec![menus, more_menus, usage, cards]
 }
 
+/// Paper's "Row panel", row for row: the same pane, labels and samples, so the two pictures
+/// line up.
+fn rows_page(theme: &Theme) -> Vec<El> {
+    let label = |words: &str, below: f32| {
+        el().px(tokens::PAD).pt(tokens::MARK).pb(below).child(
+            text(words.to_owned())
+                .font(tokens::FACT_MEDIUM)
+                .color(theme.quiet),
+        )
+    };
+    let base = TreeRow {
+        kind: RowKind::Burst,
+        status: PixelStatus::Running,
+        name: "",
+        nested: true,
+        note: None,
+        owner: None,
+        port: None,
+        pull_request: None,
+        harness: Some("claude"),
+        selected: false,
+        lit: false,
+    };
+    let tree = |says: TreeRow| {
+        let key = format!("g-row-{}{}", says.name, says.port.unwrap_or(""));
+        let folds = matches!(says.kind, RowKind::Effort | RowKind::Lead);
+        let open = says.note.is_none() && says.status != PixelStatus::Idle;
+        sidebar::tree_row(
+            &says,
+            TreeRowParts {
+                open: button(&key, says.name),
+                fold: folds.then(|| (open, button(&format!("{key}-fold"), "Show or hide bursts"))),
+                menu: (says.kind != RowKind::Summary)
+                    .then(|| button(&format!("{key}-menu"), "More actions")),
+            },
+            theme,
+        )
+    };
+    let top = TreeRow {
+        nested: false,
+        ..base.clone()
+    };
+    let shell = TreeRow {
+        kind: RowKind::Shell,
+        harness: None,
+        ..base.clone()
+    };
+    let rows = vec![
+        label("Tree row · Team lead", 2.0),
+        tree(TreeRow {
+            kind: RowKind::Lead,
+            name: "Team lead",
+            ..top.clone()
+        }),
+        label("Tree row · effort: running, needs you, idle", 2.0),
+        tree(TreeRow {
+            kind: RowKind::Effort,
+            name: "Mobile nav",
+            harness: Some("codex"),
+            ..top.clone()
+        }),
+        tree(TreeRow {
+            kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            name: "Pricing page",
+            note: Some("hero-copy is asking"),
+            ..top.clone()
+        }),
+        tree(TreeRow {
+            kind: RowKind::Effort,
+            status: PixelStatus::Idle,
+            name: "Search filters",
+            ..top.clone()
+        }),
+        label(
+            "Tree row  ·  burst: running, needs you, failed, merged",
+            2.0,
+        ),
+        tree(TreeRow {
+            name: "payment-form",
+            pull_request: Some(PullRequest::Open),
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Asks,
+            name: "gift-cards",
+            note: Some("Ready to merge"),
+            pull_request: Some(PullRequest::Ready),
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Failed,
+            name: "promo-codes",
+            note: Some("3 tests failing"),
+            pull_request: Some(PullRequest::Failed),
+            harness: Some("codex"),
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Idle,
+            name: "address-lookup",
+            pull_request: Some(PullRequest::Merged),
+            ..base.clone()
+        }),
+        label(
+            "Tree row · finished and unseen, waiting, started by a burst",
+            tokens::HALF_PAD,
+        ),
+        tree(TreeRow {
+            status: PixelStatus::Unseen,
+            name: "unsubscribe-link",
+            pull_request: Some(PullRequest::Open),
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Waiting,
+            name: "email-templates",
+            harness: Some("codex"),
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            name: "cart-summary-tests",
+            owner: Some("cart-summary"),
+            harness: Some("codex"),
+            ..base.clone()
+        }),
+        label("Tree row · hover, selected", tokens::HALF_PAD),
+        tree(TreeRow {
+            name: "dependency-bump",
+            pull_request: Some(PullRequest::Open),
+            harness: Some("codex"),
+            lit: true,
+            ..base.clone()
+        }),
+        tree(TreeRow {
+            kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            name: "Onboarding emails",
+            selected: true,
+            ..top.clone()
+        }),
+        label("Tree row  ·  shell", tokens::HALF_PAD),
+        tree(TreeRow {
+            name: "dev-server",
+            port: Some(":5173"),
+            ..shell.clone()
+        }),
+        tree(TreeRow {
+            name: "dev-server",
+            owner: Some("cart-summary"),
+            port: Some(":5174"),
+            ..shell.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Idle,
+            name: "zsh",
+            ..shell.clone()
+        }),
+        tree(TreeRow {
+            status: PixelStatus::Failed,
+            name: "storybook",
+            note: Some("Exited with code 1"),
+            ..shell.clone()
+        }),
+        label(
+            "Tree row · summary (drawn in the panel's Subagents)",
+            tokens::HALF_PAD,
+        ),
+        tree(TreeRow {
+            kind: RowKind::Summary,
+            name: "3 finished",
+            harness: None,
+            ..top.clone()
+        }),
+    ];
+    vec![
+        surface::glass(col(), theme)
+            .key("g-rows")
+            .w(372.0)
+            .self_start()
+            .px(tokens::PAD + surface::EDGE)
+            .pt(tokens::HALF_PAD + surface::EDGE)
+            .pb(tokens::SYMBOL + surface::EDGE)
+            .children(rows),
+    ]
+}
+
 pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
@@ -985,6 +1174,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Marks => marks_page(&theme),
         Page::Controls => controls_page(g, &theme),
         Page::Overlays => overlays_page(&theme),
+        Page::Rows => rows_page(&theme),
     };
     el().key("glass-gallery")
         .w_full()

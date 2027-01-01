@@ -12,6 +12,8 @@ pub enum RowKind {
     Effort,
     Lead,
     Shell,
+    /// A quiet line such as "3 finished", with no symbol and no marks.
+    Summary,
 }
 
 /// What a tree row shows. Plain values: the caller decides them from the app's state.
@@ -37,6 +39,9 @@ pub struct TreeRow<'a> {
     pub harness: Option<&'a str>,
     /// The row open in the main pane.
     pub selected: bool,
+    /// Drawn as under the pointer: the hover fill, and the menu button in place of the model
+    /// mark or port. For the row the arrow keys are on, and to show the hover state.
+    pub lit: bool,
 }
 
 /// The parts of a tree row that can be pressed, each already carrying its key, accessible name
@@ -61,7 +66,9 @@ fn lead_in(nested: bool) -> f32 {
 pub(super) const TEXT_INSET: f32 = tokens::PAD + tokens::INDENT + tokens::SYMBOL + tokens::GAP;
 
 fn symbol(row_: &TreeRow, theme: &Theme) -> El {
+    let slot = el().size(tokens::SYMBOL, tokens::LINE_H).center();
     let mark = match row_.kind {
+        RowKind::Summary => return slot,
         RowKind::Shell => marks::glyph(&marks::TERMINAL, theme).color(match row_.status {
             PixelStatus::Failed => theme.failed,
             PixelStatus::Idle => theme.idle,
@@ -71,27 +78,27 @@ fn symbol(row_: &TreeRow, theme: &Theme) -> El {
         RowKind::Effort => marks::pixel_symbol(PixelKind::Effort, row_.status, theme),
         RowKind::Lead => marks::pixel_symbol(PixelKind::Lead, row_.status, theme),
     };
-    el().size(tokens::SYMBOL, tokens::LINE_H)
-        .center()
-        .child(mark)
+    slot.child(mark)
 }
 
 /// The sidebar's one row: the Team lead, an effort, a burst or a shell.
 pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
     let big = matches!(row_.kind, RowKind::Effort | RowKind::Lead);
     let shell = row_.kind == RowKind::Shell;
-    let quiet = row_.status == PixelStatus::Idle;
+    let summary = row_.kind == RowKind::Summary;
+    let quiet = summary || row_.status == PixelStatus::Idle;
     let swaps = parts.menu.is_some();
+    let lit = row_.lit;
     // What rests in the last slot gives way to the menu button while the row is hovered.
     let rest = |mark: El| {
         if swaps {
-            mark.group_opacity(1.0, 0.0)
+            mark.group_opacity(if lit { 0.0 } else { 1.0 }, 0.0)
         } else {
             mark
         }
     };
 
-    let mut title = row().gap(tokens::GAP).min_w(0.0).child(
+    let mut title = row().gap(tokens::GAP).min_w(0.0).items_baseline().child(
         text(row_.name.to_owned())
             .font(if big { tokens::EFFORT } else { tokens::ROW })
             .color(if quiet { theme.quiet } else { theme.text })
@@ -99,7 +106,7 @@ pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
             .truncate()
             .a11y_hidden(),
     );
-    if let (Some(owner), false) = (row_.owner, big) {
+    if let (Some(owner), RowKind::Burst | RowKind::Shell) = (row_.owner, row_.kind) {
         title = title.child(
             text(owner.to_owned())
                 .font(tokens::FACT_ROW)
@@ -135,7 +142,7 @@ pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
         } else if swaps {
             resting = resting.child(marks::empty_mark());
         }
-    } else {
+    } else if !summary {
         resting = resting
             .child(match row_.pull_request.filter(|_| parts.fold.is_none()) {
                 Some(state) => marks::pull_request_mark(state, theme),
@@ -176,6 +183,8 @@ pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
         .child(open);
     line = if row_.selected {
         line.fill(theme.active)
+    } else if lit {
+        line.fill(theme.hover)
     } else {
         line.hover_fill(theme.hover)
     };
@@ -193,7 +202,8 @@ pub fn tree_row(row_: &TreeRow, parts: TreeRowParts, theme: &Theme) -> El {
     if let Some(menu) = parts.menu {
         line = line.child(over(
             0.0,
-            controls::icon_button(menu, &marks::MORE, true, theme).group_opacity(0.0, 1.0),
+            controls::icon_button(menu, &marks::MORE, true, theme)
+                .group_opacity(if lit { 1.0 } else { 0.0 }, 1.0),
         ));
     }
     // An effort starts a group, so it stands a little apart from what is above it.

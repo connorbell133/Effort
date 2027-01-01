@@ -258,6 +258,7 @@ fn tree_row(
             pull_request: sample.pull_request,
             harness: sample.harness,
             selected: p.selected == name,
+            lit: false,
         },
         TreeRowParts {
             open,
