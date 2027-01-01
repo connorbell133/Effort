@@ -92,13 +92,19 @@ impl Theme {
 }
 
 // Text. Five sizes: fact 12, menu 13, row 14, effort 15, title 16. The suffix says the line
-// height when it is not the size's own: `_ROW` sits on a 20-point row line.
+// height when it is not the size's own: `_MENU` sits on an 18-point menu line, `_ROW` on a
+// 20-point row line.
 pub const FACT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 pub const FACT_MEDIUM: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+pub const FACT_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
+pub const FACT_MENU: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
+pub const FACT_MENU_MEDIUM: TextStyle = TextStyle::new(12.0, 500.0).lh(18.0);
+pub const FACT_MENU_MONO: TextStyle = FACT_MENU.mono();
 pub const FACT_ROW: TextStyle = TextStyle::new(12.0, 400.0).lh(20.0);
 pub const FACT_ROW_MONO: TextStyle = FACT_ROW.mono();
 pub const MENU: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 pub const MENU_MEDIUM: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
+pub const MENU_SEMIBOLD: TextStyle = TextStyle::new(13.0, 600.0).lh(18.0);
 pub const MENU_ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 pub const ROW: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub const ROW_SEMIBOLD: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
@@ -108,10 +114,15 @@ pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0);
 /// How bright the unlit cells of a running pixel symbol are, as a share of `text`: Paper's
 /// unlit white (22 %) over its text white (94 %).
 pub const UNLIT_SHARE: f32 = 56.0 / 240.0;
+/// A coloured button is its state colour at this share for the fill, and this for the edge.
+pub const TINT_FILL: f32 = 0.18;
+pub const TINT_EDGE: f32 = 0.45;
 
 // Space.
 /// Inside a small control, and between stacked lines of text.
 pub const TIGHT: f32 = 4.0;
+/// Between a usage row's lines, and between the buttons that answer a question.
+pub const HALF_PAD: f32 = 6.0;
 pub const GAP: f32 = 8.0;
 /// Inside a field, and around a zone's hairline.
 pub const SNUG: f32 = 10.0;

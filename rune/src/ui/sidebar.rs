@@ -3,7 +3,7 @@
 
 use rune::{El, ScrollSpec, col, el, row, text};
 
-use super::controls::{self, Weight};
+use super::controls;
 use super::marks;
 use super::surface;
 use super::tokens::{self, Theme};
@@ -88,7 +88,6 @@ pub fn sidebar(parts: Sidebar, theme: &Theme) -> El {
         .child(
             col()
                 .key("sidebar-tree")
-                .mt(tokens::TIGHT + 2.0)
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
@@ -122,7 +121,14 @@ pub fn health_line(words: &str, action: Option<(El, &str)>, theme: &Theme) -> El
                 .a11y_hidden(),
         )
         .children(action.map(|(button, word)| {
-            controls::text_button(button, word, Weight::Strong, theme).mr(-tokens::TIGHT)
+            controls::focus(button, theme)
+                .radius(tokens::RADIUS_SMALL)
+                .child(
+                    text(word.to_owned())
+                        .font(tokens::MENU_MEDIUM)
+                        .color(theme.text)
+                        .a11y_hidden(),
+                )
         }))
 }
 
@@ -159,7 +165,7 @@ pub fn setup_guide(button: El, done: usize, total: usize, theme: &Theme) -> El {
                         .a11y_hidden(),
                 ),
         )
-        .child(controls::progress(share, theme))
+        .child(controls::track(share, 2.0, theme.line, theme.text).w_full())
 }
 
 /// The last line: a link to the project's page at the left, settings at the right.

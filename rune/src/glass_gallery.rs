@@ -3,18 +3,61 @@
 //! can be compared. `docs/redesign-components.md` is the list it works through. This file is
 //! scaffolding and goes when the redesign lands.
 
-use rune::{Color, Cx, El, Icon, col, el, icon, row, text};
+use rune::{Color, Cx, El, Icon, TextEdit, Tx, col, el, icon, row, text, text_input};
 
 use crate::Shell;
+use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
-use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
+use crate::ui::{sidebar, surface};
 
 /// Which layer of the list the gallery shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Foundations,
     Marks,
+    Controls,
+}
+
+/// The gallery's page and what has been typed into its sample fields.
+pub struct Gallery {
+    page: Page,
+    search: TextEdit,
+    reply: TextEdit,
+    dictated: TextEdit,
+    note: TextEdit,
+}
+
+impl Gallery {
+    pub fn new(page: Page) -> Self {
+        Self {
+            page,
+            search: TextEdit::default(),
+            reply: TextEdit::default(),
+            dictated: TextEdit::new("Use the per-line rule"),
+            note: TextEdit::default(),
+        }
+    }
+}
+
+/// A sample button: everything a control needs, and a press that does nothing.
+fn button(key: &str, name: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(name.to_owned())
+        .description("A sample in the gallery. Pressing it does nothing.")
+        .on_press(|_: &mut Shell, _: &mut Tx| {})
+}
+
+/// A sample text field bound to one of the gallery's texts.
+fn field(edit: &TextEdit, key: &str, name: &str, pick: fn(&mut Gallery) -> &mut TextEdit) -> El {
+    text_input(edit, tokens::MENU)
+        .key(key.to_owned())
+        .role("textbox")
+        .label(name.to_owned())
+        .description("A sample field in the gallery.")
+        .on_edit_opt(move |s: &mut Shell| s.gallery.as_mut().map(pick))
 }
 
 /// A sheet's small grey heading.
@@ -350,12 +393,269 @@ fn foundations_page(theme: &Theme) -> Vec<El> {
     ]
 }
 
-pub fn view(page: Page, cx: &mut Cx<Shell>) -> El {
+fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
+    let ask =
+        |key: &str, label: &str, tone| controls::ask_button(button(key, label), label, tone, theme);
+    let line = || row().gap(tokens::HALF_PAD).center_y();
+    let buttons = sheet(
+        372.0,
+        vec![
+            group(
+                "AskButton · primary, secondary, text",
+                vec![
+                    line()
+                        .child(ask("g-ask-primary", "Keep old", Tone::Primary))
+                        .child(ask(
+                            "g-ask-secondary",
+                            "Switch to per-line",
+                            Tone::Secondary,
+                        ))
+                        .child(ask("g-ask-text", "Reply…", Tone::Text)),
+                ],
+                theme,
+            ),
+            group(
+                "AskButton · needs you, finished, failed",
+                vec![
+                    line()
+                        .child(ask("g-ask-needs", "Approve", Tone::Needs))
+                        .child(ask("g-ask-finished", "Accept", Tone::Finished))
+                        .child(ask("g-ask-failed", "Retry", Tone::Failed)),
+                ],
+                theme,
+            ),
+            group(
+                "VoiceButton · rest, listening",
+                vec![
+                    line()
+                        .child(controls::voice_button(
+                            button("g-voice", "Dictate a reply"),
+                            false,
+                            theme,
+                        ))
+                        .child(controls::voice_button(
+                            button("g-voice-on", "Stop dictating"),
+                            true,
+                            theme,
+                        )),
+                ],
+                theme,
+            ),
+            group(
+                "Icon button · rest, lit (hover not in Paper)",
+                vec![
+                    line()
+                        .child(controls::icon_button(
+                            button("g-filter", "Filter"),
+                            &marks::FILTER,
+                            false,
+                            theme,
+                        ))
+                        .child(controls::icon_button(
+                            button("g-filter-on", "Filter, on"),
+                            &marks::FILTER,
+                            true,
+                            theme,
+                        ))
+                        .child(controls::icon_button(
+                            button("g-add", "New effort"),
+                            &marks::ADD,
+                            false,
+                            theme,
+                        )),
+                ],
+                theme,
+            ),
+            group(
+                "JumpToLatest",
+                vec![controls::jump_to_latest(
+                    button("g-jump", "Latest, 3 new"),
+                    "Latest, 3 new",
+                    theme,
+                )],
+                theme,
+            ),
+            group(
+                "ZoneLabel",
+                vec![controls::zone_label(
+                    "Efforts",
+                    vec![
+                        controls::icon_button(
+                            button("g-zone-filter", "Filter efforts"),
+                            &marks::FILTER,
+                            false,
+                            theme,
+                        ),
+                        controls::icon_button(
+                            button("g-zone-add", "New effort"),
+                            &marks::ADD,
+                            false,
+                            theme,
+                        ),
+                    ],
+                    theme,
+                )],
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let fields = sheet(
+        372.0,
+        vec![
+            group(
+                "SearchField",
+                vec![controls::search_field(
+                    field(&g.search, "g-search", "Search", |g| &mut g.search),
+                    "Search",
+                    theme,
+                )],
+                theme,
+            ),
+            group(
+                "Reply field · empty, dictating",
+                vec![
+                    line()
+                        .child(controls::reply_field(
+                            field(&g.reply, "g-reply", "Reply", |g| &mut g.reply),
+                            "Type a reply, then press Enter",
+                            theme,
+                        ))
+                        .child(controls::voice_button(
+                            button("g-reply-voice", "Dictate a reply"),
+                            false,
+                            theme,
+                        )),
+                    line()
+                        .child(controls::reply_field(
+                            field(&g.dictated, "g-dictated", "Reply, dictating", |g| {
+                                &mut g.dictated
+                            }),
+                            "Type a reply, then press Enter",
+                            theme,
+                        ))
+                        .child(controls::voice_button(
+                            button("g-reply-voice-on", "Stop dictating"),
+                            true,
+                            theme,
+                        )),
+                ],
+                theme,
+            ),
+            group(
+                "NoteRow · field",
+                vec![controls::note_field(
+                    field(&g.note, "g-note", "Add a note", |g| &mut g.note),
+                    theme,
+                )],
+                theme,
+            ),
+            group(
+                "Meter · room left, low",
+                vec![
+                    controls::meter("5-hour", "71% left", 0.71, false, theme),
+                    controls::meter("Weekly", "18% left", 0.18, true, theme),
+                ],
+                theme,
+            ),
+            group(
+                "UsageRow · limit, low, spend with no budget",
+                vec![
+                    controls::usage_row("5-hour", "Resets 5:10 PM", "29% used", 0.29, false, theme),
+                    controls::usage_row(
+                        "Weekly",
+                        "Resets Sat 5:00 AM",
+                        "82% used",
+                        0.82,
+                        true,
+                        theme,
+                    ),
+                    controls::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
+                ],
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let lines = sheet(
+        372.0,
+        vec![
+            group(
+                "SetupGuide",
+                vec![sidebar::setup_guide(
+                    rune::col()
+                        .key("g-setup")
+                        .role("button")
+                        .label("Setup guide, 2 of 3 done")
+                        .description("A sample in the gallery. Pressing it does nothing.")
+                        .on_press(|_: &mut Shell, _: &mut Tx| {}),
+                    2,
+                    3,
+                    theme,
+                )],
+                theme,
+            ),
+            group(
+                "HealthLine · with its action, without",
+                vec![
+                    sidebar::health_line(
+                        "Engine stopped",
+                        Some((button("g-health", "Start it"), "Start it")),
+                        theme,
+                    ),
+                    sidebar::health_line("studio is not reachable", None, theme),
+                ],
+                theme,
+            ),
+            group(
+                "SectionHead · title, with a note, with an action",
+                vec![
+                    controls::section_head("Checkouts", "", None, theme),
+                    controls::section_head("Work", "3 open", None, theme),
+                    controls::section_head(
+                        "Notes",
+                        "2",
+                        Some((button("g-section", "Hand off"), "Hand off")),
+                        theme,
+                    ),
+                ],
+                theme,
+            ),
+            group(
+                "DetailRow · code, plain",
+                vec![
+                    controls::detail_row("Branch", "cart-summary", true, theme),
+                    controls::detail_row("Model", "Claude Opus", false, theme),
+                ],
+                theme,
+            ),
+            group(
+                "NoteRow",
+                vec![controls::note_row(
+                    "2:40 PM",
+                    "Keep the old summary behind checkout_v2 until Friday.",
+                    theme,
+                )],
+                theme,
+            ),
+            group(
+                "DayDivider",
+                vec![controls::day_divider("Today 2:14 PM", theme)],
+                theme,
+            ),
+        ],
+        theme,
+    );
+    vec![buttons, fields, lines]
+}
+
+pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
-    let sheets = match page {
+    let sheets = match g.page {
         Page::Foundations => foundations_page(&theme),
         Page::Marks => marks_page(&theme),
+        Page::Controls => controls_page(g, &theme),
     };
     el().key("glass-gallery")
         .w_full()

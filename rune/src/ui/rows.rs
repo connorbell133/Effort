@@ -3,7 +3,7 @@
 
 use rune::{Current, El, col, el, row, text};
 
-use super::controls::{self, Weight};
+use super::controls::{self, Tone};
 use super::marks::{self, PixelKind, PixelStatus, PullRequest};
 use super::tokens::{self, Theme};
 
@@ -250,19 +250,11 @@ pub fn ask_card(
     let mut actions = row().gap(tokens::TIGHT + 2.0).center_y();
     if let Some((field, mic, send)) = parts.reply {
         actions = actions
-            .child(controls::inline_field(field, "Reply", theme))
-            .child(
-                controls::icon_button(mic, &marks::MIC, false, theme)
-                    .mx(-tokens::ICON_BUTTON_BLEED),
-            )
-            .child(controls::text_button(send, "Send", Weight::Quiet, theme));
+            .child(controls::reply_field(field, "Reply", theme))
+            .child(controls::voice_button(mic, false, theme))
+            .child(controls::ask_button(send, "Send", Tone::Text, theme));
     }
-    actions = actions.child(controls::text_button(
-        parts.open,
-        "Open",
-        Weight::Quiet,
-        theme,
-    ));
+    actions = actions.child(controls::ask_button(parts.open, "Open", Tone::Text, theme));
     el().py(2.0).pl(tokens::INDENT).child(
         col()
             .grow(1.0)

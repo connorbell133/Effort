@@ -116,7 +116,7 @@ pub struct Shell {
     /// The redesign's preview (`--scene glass-sidebar`), drawn in place of the window while set.
     glass: Option<glass_preview::Preview>,
     /// The redesign's gallery (`--scene glass-marks` and its siblings), drawn the same way.
-    gallery: Option<glass_gallery::Page>,
+    gallery: Option<glass_gallery::Gallery>,
 }
 
 /// `RightPanelTabs`'s surfaces.
@@ -374,10 +374,15 @@ fn shell() -> AppSpec<Shell> {
             ("add-project", Shell::stage_add_project),
             ("glass-sidebar", |s| s.glass = Some(Default::default())),
             ("glass-foundations", |s| {
-                s.gallery = Some(glass_gallery::Page::Foundations)
+                s.gallery = Some(glass_gallery::Gallery::new(
+                    glass_gallery::Page::Foundations,
+                ))
             }),
             ("glass-marks", |s| {
-                s.gallery = Some(glass_gallery::Page::Marks)
+                s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Marks))
+            }),
+            ("glass-controls", |s| {
+                s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Controls))
             }),
         ],
         // The mono slot holds what `font-mono` resolves to in Chromium on a Mac; Settings →

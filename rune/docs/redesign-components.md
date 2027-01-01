@@ -185,7 +185,7 @@ One entry per Paper component, alphabetical.
   - Not in Paper: markdown (headings, lists, links, tables). Rune's current rendering stays.
 - [ ] **AnswerRow**: one selectable answer with its key, label and note.
   - States: rest, picked; note present or absent.
-- [ ] **AskButton**: small answer or action button.
+- [x] **AskButton**: small answer or action button.
   - States: tone primary, secondary, text, needs, finished, failed.
 - [~] **AskCard**: sidebar card for a block that is asking.
   - States: owner burst, effort; model claude, codex, none; any content in its slot (answer
@@ -231,8 +231,8 @@ One entry per Paper component, alphabetical.
 
 ### D to M
 
-- [ ] **DayDivider**: a date and time label between two rules. One state.
-- [ ] **DetailRow**: a label and value pair.
+- [~] **DayDivider**: a date and time label between two rules. One state.
+- [~] **DetailRow**: a label and value pair.
   - States: value in monospace or plain.
 - [ ] **DiffBlock**: a bordered box of diff lines. One state.
   - Uses: DiffLine.
@@ -270,7 +270,7 @@ One entry per Paper component, alphabetical.
 - [ ] **ImageGrid**: rows of chat images.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
-- [ ] **JumpToLatest**: a pill that jumps to the newest message. One state.
+- [~] **JumpToLatest**: a pill that jumps to the newest message. One state.
 - [ ] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
   - Uses: PixelSymbol.
@@ -282,7 +282,7 @@ One entry per Paper component, alphabetical.
   - States: rest, hover; note, shortcut and check mark each present or absent; monospace label;
     danger (red label).
   - Not in Paper: disabled, submenu, leading icon.
-- [ ] **Meter**: a usage-limit bar with a label and value.
+- [~] **Meter**: a usage-limit bar with a label and value.
   - States: normal, low (amber).
 
 ### M to S
@@ -290,7 +290,7 @@ One entry per Paper component, alphabetical.
 - [x] **ModelMark**: the mark for the harness that runs a row.
   - States: claude, codex, none (an empty slot that keeps the column).
   - Not in Paper: OpenCode and other harnesses. Rune's current marks stay for those.
-- [ ] **NoteRow**: a timestamped note, or the "Add a note…" field.
+- [~] **NoteRow**: a timestamped note, or the "Add a note…" field.
   - States: written note; empty field.
   - Not in Paper: the field while typing or focused.
 - [ ] **Notice**: a centred empty or blocked state.
@@ -313,12 +313,12 @@ One entry per Paper component, alphabetical.
   - States: burst and Team lead ("Open in Rex", "Copy block id"); effort ("Sweep finished work…",
     "Archive effort…").
   - Uses: MenuItem.
-- [~] **SearchField**: the sidebar's search box.
+- [x] **SearchField**: the sidebar's search box.
   - States: placeholder only.
   - Not in Paper: typed text, focus, clear.
-- [ ] **SectionHead**: a section title with an optional note and text action.
+- [~] **SectionHead**: a section title with an optional note and text action.
   - States: note present or absent; action present or absent.
-- [~] **SetupGuide**: the setup progress card.
+- [x] **SetupGuide**: the setup progress card.
   - States: any count of steps done, from none to all.
 - **SampleSidebar**: not a component to build. It is the reference arrangement of the sidebar on
   the storefront story, and the order to assemble in: Team lead (fold open) with dependency-bump
@@ -355,7 +355,7 @@ One entry per Paper component, alphabetical.
 - [ ] **UsageProvider**: one provider's block inside the usage popover.
   - States: mark claude, codex, none (plain square); divider above present or absent.
   - Uses: ModelMark, UsageRow.
-- [ ] **UsageRow**: one limit or spend line with an optional bar.
+- [~] **UsageRow**: one limit or spend line with an optional bar.
   - States: normal or low (amber value and bar); bar shown when fill is above 0, hidden at 0.
 - [ ] **UserBubble**: a message the user sent.
   - States: sent; not sent ("Not sent: reason", Retry, Discard); with or without an image tile.
