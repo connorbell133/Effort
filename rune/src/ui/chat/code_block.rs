@@ -5,8 +5,8 @@ use crate::ui::marks;
 use crate::ui::tokens::{self, Theme};
 
 /// Code, or a shell's screen. `header` is the code's language and the button that copies it;
-/// a shell's screen has none. A line break in `code` starts a new line, and a line too long
-/// for the block is cut at its edge.
+/// a shell's screen has none. A line break in `code` starts a new line. A line is never wrapped:
+/// one too long for the block scrolls sideways inside it, under a header that stays put.
 pub fn code_block(header: Option<(&str, El)>, code: &str, theme: &Theme) -> El {
     let headed = header.is_some();
     col()
@@ -32,12 +32,14 @@ pub fn code_block(header: Option<(&str, El)>, code: &str, theme: &Theme) -> El {
                 .child(controls::icon_button(copy, &marks::COPY, false, theme))
         }))
         .child(
-            text(code.to_owned())
-                .font(tokens::FACT_MENU_MONO)
-                .color(theme.body)
-                .nowrap()
-                .px(tokens::PAD)
-                .pt(if headed { 0.0 } else { tokens::GAP })
-                .pb(tokens::GAP),
+            row().scroll_x().child(
+                text(code.to_owned())
+                    .font(tokens::FACT_MENU_MONO)
+                    .color(theme.body)
+                    .nowrap()
+                    .px(tokens::PAD)
+                    .pt(if headed { 0.0 } else { tokens::GAP })
+                    .pb(tokens::GAP),
+            ),
         )
 }

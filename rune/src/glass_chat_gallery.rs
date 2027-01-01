@@ -856,6 +856,24 @@ fn code_blocks(theme: &Theme) -> El {
     )
 }
 
+/// Not in Paper: the maintainer decided a line too long for its block scrolls sideways inside
+/// it and is never wrapped.
+fn long_code(theme: &Theme) -> El {
+    extra(
+        "code-long",
+        "Code block with a line too long for it: it scrolls sideways, never wraps (not in Paper)",
+        579.0,
+        chat::code_block(
+            Some(("ts", button("g-code-long-copy", "Copy the code"))),
+            "expect(totals.tax).toBe(4.13)\n// received 4.12: tax is rounded on each line of \
+             the cart and then added up, where the subtotal is what the tax table is written \
+             for\nreturn totals",
+            theme,
+        ),
+        theme,
+    )
+}
+
 fn event_rows(theme: &Theme) -> El {
     let line = |at: u8, status, name: &str, event: &str, note: &str, link: &'static str, time| {
         chat::event_row(
@@ -1211,6 +1229,7 @@ pub fn page(g: &Gallery, theme: &Theme) -> Vec<El> {
                         activity_steps(theme),
                         chat_images(theme),
                         narrow_images(theme),
+                        long_code(theme),
                     ]))
                     .child(column(
                         vec![

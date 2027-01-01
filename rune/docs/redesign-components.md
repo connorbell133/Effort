@@ -322,6 +322,8 @@ here, also where it differs from a drawing.
 - A filter that matches nothing: the filter field stays above the "No changed file matches"
   message, so the filter can be changed where it was typed. This differs from Paper, whose
   drawing of that state has no field: Rune's panel is 32 taller than the drawing, 380 by 242.
+- Long code lines: a code block never wraps a line. One too long for the block scrolls
+  sideways inside it. Paper draws no such line.
 - Composer focus: while focus is in the composer its border goes from the field line's colour
   to the text colour. No ring is added around it. Paper draws no focused composer.
 - A tall single picture: one picture alone is never taller than 60% of the chat that shows.
@@ -503,9 +505,11 @@ One entry per Paper component, alphabetical.
     Paper drawing shows them. The lane is not pressable: Paper gives it a radius but no press.
 - [x] **CodeBlock**: code or shell output.
   - States: with the language header and copy button, or without (a shell's screen).
-  - Not in Paper: the copied state, syntax colours, the "Run" icon for shell code, and a line
-    too long for the block (Rune cuts it at the block's edge; wrapping and sideways scrolling
-    are not drawn). The copy icon is a 22-point button over its 14-point icon; nothing moves.
+  - Not in Paper: the copied state, syntax colours and the "Run" icon for shell code. The copy
+    icon is a 22-point button over its 14-point icon; nothing moves.
+  - A line too long for the block is never wrapped: the code scrolls sideways inside the
+    block, under a header that stays put. Decided by the maintainer, not drawn; the chat
+    page's "Code block with a line too long for it" sample shows it.
 - [x] **Composer**: message box with queue, reason line and controls.
   - States: idle, ready, working (Stop); empty or with a draft; one queued message, or two
     ("Next", "Then"); reason line present or absent; low-context text with or without its action;
