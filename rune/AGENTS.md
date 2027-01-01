@@ -63,6 +63,25 @@ permission to expand a port ticket into a cross-client refactor.
   For repeated controls, verify an agent selects the correct host and resource even when
   labels match or the rows reorder. Verify native macOS accessibility on a live window.
 
+## Build the redesign from Paper, smallest parts first
+
+The redesign's only source is the Paper file "Effort sidebar". For redesign work it replaces the
+renderer as the thing to match: take every size, colour and state from Paper, never from the
+React renderer, old Rune drawing code or an earlier port, and do not ask the maintainer what a
+component should look like when Paper shows it.
+
+- List before building: read Paper's Foundations and Components pages and list every component
+  with its variants and states, including those that only show on demand (menus, popovers,
+  dialogs, usage meters, empty, loading and error states).
+- Build in `src/ui/`, smallest first: tokens, marks, controls, menus and popovers, rows, then
+  regions. Show each component in every state in a gallery scene and compare it with its Paper
+  drawing before starting the next.
+- Assemble a screen only from components already built and checked. A component that is not
+  built yet stays an unticked item on the list, named in the commit; never draw a one-off
+  stand-in for it inside a screen.
+- The work lands in steps on one branch, so an incomplete list is fine. A component that
+  differs from its Paper drawing is not.
+
 ## Match the renderer by measurement
 
 Compare every screen against Effort's React renderer (`packages/ui`) in the same viewport
