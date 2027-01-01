@@ -375,7 +375,8 @@ test("a rejected round retries only when Rex demonstrably never began delivery",
   process.env.PATH = bin + ":/usr/bin:/bin";
   try {
     const reject = (id: string, expectedRound: number) => verdictCommand(cfg, "reject", id, "what is missing", {}, { expectedRound });
-    await assert.rejects(reject("block:a", 0), /recorded but never sent/);
+    // Recorded, so not a refusal: no `invalid_request` code.
+    await assert.rejects(reject("block:a", 0), (e: Bag) => /recorded but never sent/.test(e.message) && e.code === undefined);
     assert.equal(loadState(cfg).verdicts["block:a"].delivery, "not_sent");
     assert.equal(workRound(loadState(cfg), "block:a").number, 1);
     assert.equal(existsSync(sent), false);
@@ -384,9 +385,9 @@ test("a rejected round retries only when Rex demonstrably never began delivery",
     assert.equal(loadState(cfg).verdicts["block:a"].delivery, "sent");
     assert.equal(workRound(loadState(cfg), "block:a").number, 1);
     assert.equal(actions(cfg).filter(row => row.action === "reject").length, 1);
-    await assert.rejects(reject("block:a", 1), /already has a rejection/);
+    await assert.rejects(reject("block:a", 1), { code: "invalid_request", message: /already has a rejection/ });
     writeFileSync(fail, "");
-    await assert.rejects(reject("block:b", 0), /did not confirm the rejection/);
+    await assert.rejects(reject("block:b", 0), (e: Bag) => /did not confirm the rejection/.test(e.message) && e.code === undefined);
     assert.equal(loadState(cfg).verdicts["block:b"].delivery, "unknown");
     await assert.rejects(reject("block:b", 1), /did not confirm the previous rejection/);
     assert.equal(readFileSync(sent, "utf8"), "block:a\nblock:b\n");

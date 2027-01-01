@@ -316,14 +316,16 @@ test("a verdict reaches its own host's reviewAction once, as shown, and only a b
   for (const [answer, code] of [
     [{ status: "delivered" }, "host_failed"],
     [PENDING, "unavailable"],
-    [Error("Worker A's checkout changed. Check the Board and try again."), "host_failed"],
+    [engineError("operation_failed", "Rex did not confirm the rejection."), "host_failed"],
+    // A definite refusal keeps its own code, so Rune does not call it unconfirmed.
+    [engineError("invalid_request", "Worker A's checkout changed. Check the Board and try again."), "invalid_request"],
   ]) {
     outcome = answer;
     const reply = await verdict("verdict.accept");
     assert.deepEqual([reply.code, reply.result], [code, undefined]);
     if (answer instanceof Error) assert.equal(reply.error, answer.message);
   }
-  assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 4);
+  assert.equal(studio.calls.filter(([m]) => m === "reviewAction").length, 5);
 });
 
 // The owner's own gateway handlers for `methods`, over an engine that records what it is asked.
