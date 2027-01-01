@@ -89,7 +89,11 @@ pub(crate) fn field(
         .role("textbox")
         .label(name.to_owned())
         .description("A sample field in the gallery.")
-        .on_edit_opt(move |s: &mut Shell| s.gallery.as_mut().map(pick))
+        // The window's preview keeps a gallery's texts of its own for its chat.
+        .on_edit_opt(move |s: &mut Shell| {
+            let window = s.glass.as_mut().and_then(|p| p.window.as_mut());
+            s.gallery.as_mut().or(window.map(|w| &mut w.chat)).map(pick)
+        })
 }
 
 /// A sheet's small grey heading.

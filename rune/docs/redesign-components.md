@@ -222,6 +222,17 @@ Sidebar:
 - Not in Paper: sidebar loading, an empty project or first run, no efforts, search with no
   results, usage loading or failing, empty Notes, Work and Checkouts tabs.
 
+Window (Screens):
+
+- [x] A burst working: cart-summary's chat and its Details. Scene `glass-window-burst-working`.
+- [x] The orchestrator with an approval waiting, its own Details open. Scene
+  `glass-window-orchestrator`.
+- [x] A burst that asks, with a reply typed and its context low. Scene
+  `glass-window-burst-asks`.
+- [x] The orchestrator with the panel on Checkouts. Scene `glass-window-checkouts`.
+- [x] The same with the panel closed: the chat takes its room. Scene
+  `glass-window-panel-closed`.
+
 ## Panel tabs
 
 What each tab of the right panel holds, assembled in `src/ui/panel/tabs/` from ticked components
@@ -310,7 +321,20 @@ Settle each from the newer drawing (Screens and States over the Components sheet
   line's place.
 - TaskBlock has a code state that no screen uses: the shell's Details draws the same look from
   plain layers.
-- "3 finished" under the subagents is a plain text layer, though SidebarRow has a summary kind.
+- "3 finished" under the subagents is a plain text layer on States ("Panel · Details, working
+  burst"), though SidebarRow has a summary kind; on Screens ("Window · burst working") the
+  same line is a SidebarRow of that kind. Each scene is built as its own drawing has it.
+- The sidebar's story is told twice. "Sidebar alone" has cart-summary asking, gift-cards ready
+  to merge and a fifth effort, Pricing page. SampleSidebar, which every window uses and calls
+  "the one set of sample data every screen shares", has gift-cards asking, payment-form ready
+  to merge, cart-summary working and four efforts. `glass-sidebar` keeps the first and the
+  `glass-window-…` scenes the second.
+- SampleSidebar lights the row that is open in the chat, but "Window · burst asks" opens
+  gift-cards, which the sidebar draws as an ask card and not a row: nothing is lit there.
+- In "Window · burst asks" the panel's ticket row is given its state as the reference and no
+  status, so its facts end in a stray dot: "EFT-217 · In progress ·". Built as drawn.
+- "Window · panel on Checkouts, and closed" puts two windows on one artboard, so the backdrop
+  behind each is half of one twice as tall. The two scenes each show their half.
 - RowMenu's shadow is a raw colour, darker than the shadow token.
 - A bordered pane's border takes up room in Paper and is drawn inside the box in Rune, so Rune
   adds the border's width to the pane's padding.
@@ -375,7 +399,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ZoneLabel | Components · sidebar, "Controls and menus", both zone labels at the same offsets | glass-rows |
 | HealthLine | States, "Panel and chat · where the dashboard's parts went", sidebar health line | glass-rows |
 | FooterBar | Components · sidebar, "Footer bar"; low ring on Screens, "Sidebar alone" | glass-rows |
-| GlassSidebar | Screens, "Sidebar alone", same sample data, same height and every line at the same offset | glass-sidebar |
+| GlassSidebar | Screens, "Sidebar alone", same sample data, same height and every line at the same offset; unframed in the five windows on Screens, 332 wide and as tall as the window's inside, the tree 308 by 721 (932 in the taller window) and the footer at the bottom | glass-sidebar |
+| Window | Screens, "Window · burst working (cart-summary)", 1592 by 1200 at 80, 64; "Window · orchestrator, approval waiting" and "Window · burst asks, context low (gift-cards)", each 1592 by 989 at 80, 64; "Window · panel on Checkouts, and closed", both windows, each 1592 by 989 at 24, 24. In all five the sidebar is 332 wide, the chat 876 (1257 with the panel closed) and the panel 380, each after its hairline, and every row, button and field is at Paper's place to the point; a text that follows another on its line is within two points. The backdrop, the glass over it and the chat's tint over that are within one level in 255 of Paper's in every channel, measured in the empty chat, the sidebar, the panel and outside the window | glass-window-burst-working, glass-window-orchestrator, glass-window-burst-asks, glass-window-checkouts, glass-window-panel-closed |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -489,9 +514,9 @@ One entry per Paper component, alphabetical.
   - The reading width is the token `READING_W`. The caller hands the timeline as its own pane,
     so it can scroll; scrolling, and staying at the latest message, are not in Paper and stay
     as Rune has them.
-  - The unframed chat has no fill of its own: the Window supplies it. Until the Window is
-    built the preview lays the glass tint and the chat tint flat behind it, so only the place
-    of each part was compared on Screens, not the colour behind them.
+  - The unframed chat has no fill of its own: the Window supplies it. `glass-chat-burst-working`
+    shows the chat alone on a flat tint; the `glass-window-…` scenes show it in its window,
+    where the colour behind it was compared too (see Window in "Checked against Paper").
   - A long detail is cut short a few points from where Paper cuts it (Paper cuts some at a
     word, Rune at a letter).
 - [x] **ChatImage**: a picture in the chat.
@@ -568,14 +593,15 @@ One entry per Paper component, alphabetical.
   - On demand: the ring opens the UsagePopover.
 - [x] **GlassPanel**: the right panel's glass shell.
   - States: framed or unframed.
-  - Unframed is built but not compared yet: Paper draws it only inside the Window.
+  - Unframed is compared inside the Window, the only place Paper draws it.
 - [x] **GlassSidebar**: the whole left sidebar.
   - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
     shown or hidden.
   - Uses: SearchField, SidebarRow, ZoneLabel, SetupGuide, FooterBar, HealthLine. Icons: collapse
     sidebar, chevron down, wordmark.
   - On demand: the project chevron opens the project menu.
-  - Unframed is built but not compared yet: Paper draws it only inside the Window.
+  - Unframed is compared inside the Window, the only place Paper draws it: the tree takes the
+    room left and the footer stays at the bottom.
 - [x] **HealthLine**: a failure strip above the sidebar footer.
   - States: with or without the action.
 - [x] **HoverCard**: a detail card for a block.
@@ -655,7 +681,7 @@ One entry per Paper component, alphabetical.
   gift-cards ask card ("Reply…" and the voice button), payment-form, promo-codes, cart-summary,
   gift-cards-tests and the fold line; then Onboarding emails, Mobile nav and Search filters,
   closed. Footer: health line when the engine is stopped, setup guide, footer bar with the usage
-  ring low.
+  ring low. The window scenes' sidebar is this arrangement.
 - **Retired, do not build**: Sidebar, SidebarRow, SidebarSection and RowSymbol are placed only on
   the "Old:" pages.
 
@@ -705,9 +731,24 @@ One entry per Paper component, alphabetical.
 - [x] **VoiceButton**: bare microphone that toggles dictation.
   - States: rest, listening (filled capsule, text colour).
   - Built so far without: listening.
-- [ ] **Window**: the whole window: sidebar, chat column, optional right panel.
+- [x] **Window**: the whole window: sidebar, chat column, optional right panel.
   - States: panel open or closed.
   - Uses: GlassSidebar, ChatColumn, ChatTopBar, GlassPanel, PanelTabs.
+  - Its own layer, `ui/window`, the last: one glass pane as large as the room it is given,
+    the unframed sidebar at the left, the chat under the chat's tint taking what is left, and
+    the unframed panel at the right while it is open. The chat and the panel each start at a
+    hairline that takes a point of room, as the pane's own border does.
+  - The five windows on Screens are the scenes `glass-window-…`, on SampleSidebar's data. The
+    button at the right of the chat's top bar closes and opens the panel, and a burst's panel
+    closes from its own button too. The sidebar's menus and popover open over the window as
+    they do over the sidebar alone.
+  - Not in Paper, so the preview's own: the room around the window (each scene keeps its
+    artboard's), which tab opens when an orchestrator's tab is pressed (each tab's lines are
+    the States drawings'), where focus goes when the panel closes (to the top bar's button),
+    and what is behind the sidebar's fold line (the finished bursts and shells of "Sidebar
+    alone"). Pressing a sidebar row lights it and leaves the chat as it is.
+  - Not built, because Paper draws none of it: a window too narrow for its three parts, the
+    sidebar hidden, and the panel or sidebar sliding in or out.
 - [x] **WorkRow**: a pull request or ticket row with status and an optional action button.
   - States: kind ticket, pull request; tone plain, needs, failed, merged; linked ticket present or
     absent; action button present or absent.

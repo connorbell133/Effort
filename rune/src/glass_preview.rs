@@ -44,6 +44,8 @@ pub struct Preview {
     panel: Option<crate::glass_panel_preview::Scene>,
     /// What is typed into that drawing's fields.
     pub(crate) fields: crate::glass_panel_preview::Fields,
+    /// The whole window to show around the sidebar, on the sample data every screen shares.
+    pub(crate) window: Option<crate::glass_window_preview::State>,
 }
 
 impl Default for Preview {
@@ -61,6 +63,7 @@ impl Default for Preview {
             replying: false,
             panel: None,
             fields: Default::default(),
+            window: None,
         }
     }
 }
@@ -82,6 +85,15 @@ impl Preview {
         };
         preview.fields.rejecting = scene == crate::glass_panel_preview::Scene::BurstReportRejecting;
         preview
+    }
+
+    /// The preview of one of Paper's whole windows, with the row its chat belongs to lit.
+    pub fn window(scene: crate::glass_window_preview::Scene) -> Self {
+        Self {
+            selected: scene.open(),
+            window: Some(crate::glass_window_preview::State::new(scene)),
+            ..Self::default()
+        }
     }
 }
 
@@ -280,8 +292,92 @@ const EFFORTS: &[Effort] = &[
     },
 ];
 
+/// The efforts of Paper's SampleSidebar, "the one set of sample data every screen shares",
+/// which every whole window is drawn on. It is not the story "Sidebar alone" tells: there
+/// cart-summary asks and gift-cards is ready to merge, and a fifth effort is listed. What is
+/// behind its fold line is not drawn, so the finished bursts and shells are that story's.
+const WINDOW_EFFORTS: &[Effort] = &[
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            // Paper's open effort says what its orchestrator asks.
+            note: Some("Asks to run a command"),
+            harness: Some("claude"),
+            ..burst("Checkout redesign")
+        },
+        closed_note: None,
+        bursts: &[
+            Sample {
+                status: PixelStatus::Asks,
+                harness: Some("claude"),
+                ask: Some("Refund to store credit now, or wait for the payments API?"),
+                ..burst("gift-cards")
+            },
+            Sample {
+                status: PixelStatus::Asks,
+                note: Some("Ready to merge"),
+                pull_request: Some(PullRequest::Ready),
+                harness: Some("claude"),
+                ..burst("payment-form")
+            },
+            Sample {
+                status: PixelStatus::Failed,
+                note: Some("3 tests failing"),
+                pull_request: Some(PullRequest::Failed),
+                harness: Some("codex"),
+                ..burst("promo-codes")
+            },
+            Sample {
+                pull_request: Some(PullRequest::Open),
+                harness: Some("claude"),
+                ..burst("cart-summary")
+            },
+            Sample {
+                owner: Some("gift-cards"),
+                harness: Some("codex"),
+                ..burst("gift-cards-tests")
+            },
+        ],
+        finished: EFFORTS[0].finished,
+        shells: EFFORTS[0].shells,
+    },
+    Effort {
+        row: EFFORTS[1].row,
+        closed_note: EFFORTS[1].closed_note,
+        bursts: EFFORTS[1].bursts,
+        finished: &[],
+        shells: &[],
+    },
+    Effort {
+        row: EFFORTS[3].row,
+        closed_note: None,
+        bursts: EFFORTS[3].bursts,
+        finished: &[],
+        shells: &[],
+    },
+    Effort {
+        row: EFFORTS[4].row,
+        closed_note: None,
+        bursts: &[],
+        finished: &[],
+        shells: &[],
+    },
+];
+
+/// The efforts the preview lists: the window's sample data, or the sidebar's own story.
+fn efforts(p: &Preview) -> &'static [Effort] {
+    if p.window.is_some() {
+        WINDOW_EFFORTS
+    } else {
+        EFFORTS
+    }
+}
+
 /// Changes the preview's state from a press.
-fn on(change: impl Fn(&mut Preview) + 'static) -> impl Fn(&mut Shell, &mut Tx) + 'static {
+pub(crate) fn on(
+    change: impl Fn(&mut Preview) + 'static,
+) -> impl Fn(&mut Shell, &mut Tx) + 'static {
     move |s: &mut Shell, _tx: &mut Tx| {
         if let Some(preview) = &mut s.glass {
             change(preview);
@@ -725,7 +821,7 @@ fn group(
         shown(effort.finished).collect::<Vec<_>>(),
         shown(effort.shells).collect::<Vec<_>>(),
     );
-    let note = effort.closed_note.filter(|_| !open);
+    let note = effort.closed_note.filter(|_| !open).or(effort.row.note);
     let mut out = vec![sidebar_row(
         p,
         &effort.row,
@@ -841,7 +937,7 @@ fn tree(p: &Preview, theme: &Theme) -> Vec<El> {
         false,
         theme,
     ));
-    for effort in EFFORTS.iter().filter(|effort| matches(effort)) {
+    for effort in efforts(p).iter().filter(|effort| matches(effort)) {
         let name = effort.row.name;
         let open = p.open == Some(name) || !query.is_empty();
         let toggle = fold_button(name, open).on_press(on(move |p| {
@@ -861,8 +957,39 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
     if let Some(scene) = p.panel {
         return crate::glass_panel_preview::view(scene, &p.fields, cx);
     }
+    if let Some(window) = &p.window {
+        return crate::glass_window_preview::view(p, window, cx);
+    }
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
+    el().key("glass-preview")
+        .w_full()
+        .h_full()
+        .child(surface::backdrop(&theme, [width, height]))
+        .child(
+            row()
+                .w_full()
+                .h_full()
+                .padding(tokens::PAD)
+                .child(sidebar_pane(p, true, &theme)),
+        )
+        // At the root, so nothing clips it.
+        .children(overlay(p, cx, &theme))
+}
+
+/// The menu or popover that is open over the sidebar.
+pub(crate) fn overlay(p: &Preview, cx: &Cx<Shell>, theme: &Theme) -> Option<El> {
+    match p.overlay? {
+        Overlay::RowMenu(name) => Some(row_menu(name, theme)),
+        Overlay::Filter => filter_menu(p, cx, theme),
+        Overlay::Project => Some(project_menu(theme)),
+        Overlay::Usage => usage_popover(cx, theme),
+    }
+}
+
+/// The sidebar on the preview's sample data. `framed`: a glass card of its own; otherwise it
+/// fills the window it sits in.
+pub(crate) fn sidebar_pane(p: &Preview, framed: bool, theme: &Theme) -> El {
     let search = text_input(&p.search, tokens::MENU)
         .key("glass-search")
         .role("searchbox")
@@ -882,7 +1009,7 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
                 .on_press(on(|p| p.stopped = false)),
                 "Start it",
             )),
-            &theme,
+            theme,
         ));
     }
     footer.push(sidebar::setup_guide(
@@ -894,7 +1021,7 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
             .on_press(on(|_| {})),
         2,
         3,
-        &theme,
+        theme,
     ));
     footer.push(sidebar::footer_bar(
         Some(
@@ -924,52 +1051,35 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
             "Opens settings. Not connected in this preview.".into(),
         )
         .on_press(on(|_| {})),
-        &theme,
+        theme,
     ));
-    el().key("glass-preview")
-        .w_full()
-        .h_full()
-        .child(surface::backdrop(&theme, [width, height]))
-        .child(
-            row()
-                .w_full()
-                .h_full()
-                .padding(tokens::PAD)
-                .child(sidebar::sidebar(
-                    Sidebar {
-                        project: "storefront",
-                        project_button: opener(
-                            p,
-                            Overlay::Project,
-                            button(
-                                PROJECT.into(),
-                                "Project: storefront".into(),
-                                "Opens the list of projects, to choose another.".into(),
-                            ),
-                        ),
-                        collapse: button(
-                            "glass-collapse".into(),
-                            "Hide the sidebar".into(),
-                            "Hides the sidebar. Not connected in this preview.".into(),
-                        )
-                        .on_press(on(|_| {})),
-                        framed: true,
-                        elsewhere: false,
-                        summary: Some("4 need you · 1 failed"),
-                        search,
-                        tree: tree(p, &theme),
-                        footer,
-                    },
-                    &theme,
-                )),
-        )
-        // At the root, so nothing clips it.
-        .children(p.overlay.and_then(|overlay| match overlay {
-            Overlay::RowMenu(name) => Some(row_menu(name, &theme)),
-            Overlay::Filter => filter_menu(p, cx, &theme),
-            Overlay::Project => Some(project_menu(&theme)),
-            Overlay::Usage => usage_popover(cx, &theme),
-        }))
+    sidebar::sidebar(
+        Sidebar {
+            project: "storefront",
+            project_button: opener(
+                p,
+                Overlay::Project,
+                button(
+                    PROJECT.into(),
+                    "Project: storefront".into(),
+                    "Opens the list of projects, to choose another.".into(),
+                ),
+            ),
+            collapse: button(
+                "glass-collapse".into(),
+                "Hide the sidebar".into(),
+                "Hides the sidebar. Not connected in this preview.".into(),
+            )
+            .on_press(on(|_| {})),
+            framed,
+            elsewhere: false,
+            summary: Some("4 need you · 1 failed"),
+            search,
+            tree: tree(p, theme),
+            footer,
+        },
+        theme,
+    )
 }
 
 #[cfg(test)]

@@ -202,6 +202,253 @@ fn burst_working(g: &Gallery, width: f32, theme: &Theme) -> Parts {
     )
 }
 
+/// Which of the chats Paper's whole windows hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowChat {
+    /// "Window · burst working (cart-summary)".
+    BurstWorking,
+    /// "Window · orchestrator, approval waiting", and the two windows of "Window · panel on
+    /// Checkouts, and closed".
+    Orchestrator,
+    /// "Window · burst asks, context low (gift-cards)".
+    BurstAsks,
+}
+
+/// The timeline and the foot of one of the windows' chats, in a chat `width` wide. The window
+/// brings the top bar, whose panel button it answers.
+pub(crate) fn window_chat(
+    which: WindowChat,
+    g: &Gallery,
+    width: f32,
+    theme: &Theme,
+) -> (Vec<El>, Vec<El>) {
+    match which {
+        WindowChat::BurstWorking => {
+            let (_, _, timeline, foot) = burst_working(g, width, theme);
+            (timeline, foot)
+        }
+        WindowChat::Orchestrator => orchestrator(g, theme),
+        WindowChat::BurstAsks => burst_asks(g, theme),
+    }
+}
+
+/// One answer of a window's pinned question.
+fn answer(shortcut: &str, label: &str, note: &str, picked: bool, theme: &Theme) -> El {
+    chat::answer_row(
+        button(&format!("g-scene-answer-{shortcut}"), label),
+        shortcut,
+        label,
+        note,
+        picked,
+        theme,
+    )
+}
+
+/// The orchestrator's chat: what its bursts did, and its own question pinned to the composer.
+fn orchestrator(g: &Gallery, theme: &Theme) -> (Vec<El>, Vec<El>) {
+    let event = |at: u8, status, name: &str, event: &str, note: &str, link: &'static str, time| {
+        chat::event_row(
+            &chat::EventRow {
+                kind: PixelKind::Burst,
+                status,
+                name,
+                event,
+                note,
+                time,
+            },
+            (!link.is_empty()).then(|| (button(&format!("g-scene-event-{at}"), link), link)),
+            theme,
+        )
+    };
+    let started = |at, status, name, time| event(at, status, name, "started", "", "Brief", time);
+    let timeline = vec![
+        chat::user_bubble(
+            "Split the checkout work: payment form, cart summary and gift cards. One writer each.",
+            None,
+            None,
+            theme,
+        ),
+        chat::agent_text(
+            "Three bursts, each in its own checkout so they cannot collide. I will check each \
+             report before it reaches you.",
+            theme,
+        ),
+        started(0, PixelStatus::Idle, "payment-form", "1:52 PM"),
+        started(1, PixelStatus::Running, "cart-summary", "1:52 PM"),
+        started(2, PixelStatus::Idle, "gift-cards", "1:53 PM"),
+        chat::day_divider("Today 2:14 PM", theme),
+        event(
+            3,
+            PixelStatus::Asks,
+            "gift-cards",
+            "asked you",
+            "Refund to store credit now, or wait for the payments API?",
+            "",
+            "2:14 PM",
+        ),
+        event(
+            4,
+            PixelStatus::Unseen,
+            "payment-form",
+            "reported done",
+            "Form rebuilt on the new fields, 22 tests pass",
+            "Report",
+            "2:31 PM",
+        ),
+        el().h(tokens::GAP).shrink_by(0.0),
+        step(
+            "worked",
+            Activity::Summary,
+            "Worked for 2m",
+            "1 command, 4 files read",
+            NONE,
+            ">",
+            theme,
+        ),
+    ];
+    let foot = vec![
+        chat::ask_pin(
+            chat::AskPin {
+                kind: PixelKind::Effort,
+                title: "Run this command?",
+                detail: "The orchestrator wants to rebase gift-cards onto payment-form.",
+                code: "git -C ../gift-cards rebase payment-form",
+                stepper: None,
+                attached: true,
+            },
+            vec![
+                answer("1", "Run it", "This once", true, theme),
+                answer(
+                    "2",
+                    "Always run git rebase",
+                    "Stops asking for this command in this effort",
+                    false,
+                    theme,
+                ),
+                answer(
+                    "Esc",
+                    "Don't run",
+                    "The orchestrator is told and carries on",
+                    false,
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        message_box(
+            g,
+            "scene",
+            MessageBox {
+                placeholder: "Message the orchestrator…",
+                joined: true,
+                ..MessageBox::default()
+            },
+            theme,
+        ),
+    ];
+    (timeline, foot)
+}
+
+/// A burst's chat while it waits on its question, with a reply typed and its context low.
+fn burst_asks(g: &Gallery, theme: &Theme) -> (Vec<El>, Vec<El>) {
+    let timeline = vec![
+        step(
+            "worked",
+            Activity::Summary,
+            "Worked for 11m",
+            "6 commands, 9 files read, 4 files edited",
+            NONE,
+            ">",
+            theme,
+        ),
+        chat::agent_text(
+            "Redeeming a gift card works end to end against the sandbox. Partial refunds are the \
+             open part: the payments API cannot return money to a gift card yet, and the team \
+             that owns it says two weeks.",
+            theme,
+        ),
+        chat::user_bubble(
+            "What do the other storefronts do for refunds today?",
+            None,
+            Some(chat::NotSent {
+                reason: "the host did not answer",
+                retry: button("g-scene-retry", "Retry"),
+                discard: button("g-scene-discard", "Discard"),
+            }),
+            theme,
+        ),
+        chat::agent_text(
+            "I can ship refunds to store credit now and switch to the card when the API lands, \
+             or hold the whole feature until then.",
+            theme,
+        ),
+        chat::state_line(
+            PixelKind::Burst,
+            PixelStatus::Asks,
+            "Asked you",
+            "2:14 PM, waiting 6m",
+            None,
+            None,
+            theme,
+        ),
+    ];
+    let foot = vec![
+        chat::ask_pin(
+            chat::AskPin {
+                kind: PixelKind::Burst,
+                title: "Refund a gift card purchase to store credit now, or wait for the \
+                        payments API to support card refunds?",
+                detail: "",
+                code: "",
+                stepper: None,
+                attached: true,
+            },
+            vec![
+                answer(
+                    "1",
+                    "Store credit now",
+                    "Switch to card refunds when the API lands",
+                    false,
+                    theme,
+                ),
+                answer(
+                    "2",
+                    "Wait for the API",
+                    "Gift cards ship about two weeks later",
+                    false,
+                    theme,
+                ),
+                answer(
+                    "3",
+                    "Something else",
+                    "Type or dictate a reply below",
+                    true,
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        message_box(
+            g,
+            "scene",
+            MessageBox {
+                placeholder: "Reply to gift-cards…",
+                draft: Draft::Typed,
+                sending: Sending::Ready,
+                context: "12% context left",
+                action: "Compact",
+                harness: "codex",
+                model: "GPT-5.2",
+                effort: "High",
+                joined: true,
+                ..MessageBox::default()
+            },
+            theme,
+        ),
+    ];
+    (timeline, foot)
+}
+
 /// One of the examples on "Chat · turns, questions and menus": a card 380 wide, as tall as
 /// what is in it, for the block `name`.
 fn example(name: &str, timeline: Vec<El>, foot: Vec<El>, theme: &Theme) -> Parts {
@@ -772,8 +1019,8 @@ pub fn view(scene: Scene, g: &Gallery, window: [f32; 2], theme: &Theme) -> El {
         .h_full()
         .child(surface::backdrop(theme, window))
         .child(match frame {
-            // The window this chat sits in is not built yet: its glass and the chat's tint
-            // stand in for it, flat, so the chat reads as it will there.
+            // The chat alone, on the flat glass and tint of the window it sits in.
+            // `glass-window-burst-working` shows it in that window.
             Frame::Window => room
                 .fill(theme.surface)
                 .child(row().w_full().h_full().fill(theme.chat_tint).child(column)),

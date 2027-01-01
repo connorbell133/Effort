@@ -16,6 +16,7 @@ mod glass_chat_preview;
 mod glass_gallery;
 mod glass_panel_preview;
 mod glass_preview;
+mod glass_window_preview;
 mod inspector;
 mod integrations;
 mod live;
@@ -494,6 +495,31 @@ fn shell() -> AppSpec<Shell> {
             ("glass-panel-effort-notes", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::EffortNotes,
+                ))
+            }),
+            ("glass-window-burst-working", |s| {
+                s.glass = Some(glass_preview::Preview::window(
+                    glass_window_preview::Scene::BurstWorking,
+                ))
+            }),
+            ("glass-window-orchestrator", |s| {
+                s.glass = Some(glass_preview::Preview::window(
+                    glass_window_preview::Scene::Orchestrator,
+                ))
+            }),
+            ("glass-window-burst-asks", |s| {
+                s.glass = Some(glass_preview::Preview::window(
+                    glass_window_preview::Scene::BurstAsks,
+                ))
+            }),
+            ("glass-window-checkouts", |s| {
+                s.glass = Some(glass_preview::Preview::window(
+                    glass_window_preview::Scene::Checkouts,
+                ))
+            }),
+            ("glass-window-panel-closed", |s| {
+                s.glass = Some(glass_preview::Preview::window(
+                    glass_window_preview::Scene::PanelClosed,
                 ))
             }),
             ("glass-foundations", |s| {

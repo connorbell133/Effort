@@ -10,6 +10,7 @@
 //! 7. `panel`: the lines of the right panel.
 //! 8. `chat`: the parts of the conversation.
 //! 9. `sidebar`: the left sidebar and its rows.
+//! 10. `window`: the whole window, which holds the sidebar, the chat and the panel.
 //!
 //! Each folder holds one file per Paper component, named after it, and its `mod.rs` re-exports
 //! them, so a caller writes `ui::controls::ask_button` and a block imports a layer above it as
@@ -29,6 +30,7 @@ pub mod popovers;
 pub mod sidebar;
 pub mod surface;
 pub mod tokens;
+pub mod window;
 
 #[cfg(test)]
 mod tests {
@@ -101,9 +103,9 @@ mod tests {
     /// not climb to it.
     #[test]
     fn a_layer_imports_only_the_layers_above_it() {
-        const LAYERS: [&str; 9] = [
+        const LAYERS: [&str; 10] = [
             "tokens", "surface", "marks", "controls", "menus", "popovers", "panel", "chat",
-            "sidebar",
+            "sidebar", "window",
         ];
         let place = |name: &str| LAYERS.iter().position(|layer| *layer == name);
         for (path, code) in sources("mod.rs") {

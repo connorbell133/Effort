@@ -98,7 +98,7 @@ fn field(edit: &TextEdit, key: &str, name: &str, pick: fn(&mut Fields) -> &mut T
 }
 
 /// A sample button: everything a control needs, and a press that does nothing.
-fn button(key: &str, name: &str) -> El {
+pub(crate) fn button(key: &str, name: &str) -> El {
     row()
         .key(format!("glass-panel-{key}"))
         .role("button")
@@ -433,7 +433,7 @@ fn lane<'a>(
 
 /// An effort's checkouts. `queue`: Paper's drawing with two more waiting under "Queued", which
 /// leaves two of the five lanes out.
-fn effort_checkouts(queue: bool, theme: &Theme) -> Vec<El> {
+pub(crate) fn effort_checkouts(queue: bool, theme: &Theme) -> Vec<El> {
     use PixelStatus::{Asks, Idle, Running, Unseen};
     let mut lanes = vec![
         lane("main", &[], None, None, None),
@@ -495,7 +495,7 @@ fn effort_checkouts(queue: bool, theme: &Theme) -> Vec<El> {
     )
 }
 
-fn effort_details(theme: &Theme) -> Vec<El> {
+pub(crate) fn effort_details(theme: &Theme) -> Vec<El> {
     tabs::effort_details(
         EffortDetails {
             state: "Waiting for your answer",
@@ -514,7 +514,7 @@ fn effort_details(theme: &Theme) -> Vec<El> {
     )
 }
 
-fn effort_notes(fields: &Fields, theme: &Theme) -> Vec<El> {
+pub(crate) fn effort_notes(fields: &Fields, theme: &Theme) -> Vec<El> {
     tabs::notes(
         Notes {
             field: field(&fields.note, "note", "Add a note", |f| &mut f.note),
@@ -540,7 +540,7 @@ fn effort_notes(fields: &Fields, theme: &Theme) -> Vec<El> {
     )
 }
 
-fn effort_work(theme: &Theme) -> Vec<El> {
+pub(crate) fn effort_work(theme: &Theme) -> Vec<El> {
     // A pull request's row: its title, linked ticket, number, status and tone. The one that
     // needs you has a button.
     let pull_request = |title: &'static str, ticket, reference, status, tone| {
