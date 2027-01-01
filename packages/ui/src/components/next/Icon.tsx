@@ -10,6 +10,8 @@ const PATHS = {
   "chevron-right": ["M9 6l6 6-6 6"],
   check: ["m5 12.5 4.5 4.5L19 7.5"],
   close: ["M6 6l12 12", "M18 6 6 18"],
+  // A window with its right panel marked off.
+  panel: ["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z", "M15 4v16"],
 } as const;
 
 export type IconName = keyof typeof PATHS;

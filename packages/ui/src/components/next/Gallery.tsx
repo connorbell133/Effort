@@ -6,6 +6,7 @@ import { type ThemePreferenceMode, useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { GalleryControls } from "./GalleryControls";
 import { Sample, Section } from "./GalleryParts";
+import { GalleryPanel } from "./GalleryPanel";
 import { GalleryRows } from "./GalleryRows";
 import { GallerySidebar } from "./GallerySidebar";
 import { ModelMark } from "./ModelMark";
@@ -41,7 +42,7 @@ export function Gallery() {
         <header className="flex flex-wrap items-end justify-between gap-(--space-pad)">
           <div className="flex flex-col gap-1">
             <h1 className="text-title font-medium text-text">Design gallery</h1>
-            <p className="text-fact text-quiet">The redesign's parts, bottom up: marks, small controls, rows, then the sidebar.</p>
+            <p className="text-fact text-quiet">The redesign's parts, bottom up: marks, small controls, rows, the sidebar, then the panel.</p>
           </div>
           <div role="group" aria-label="Theme" className="flex gap-1 rounded-lg border border-line p-1">
             {MODES.map((mode) => (
@@ -115,6 +116,7 @@ export function Gallery() {
         <GalleryControls />
         <GalleryRows />
         <GallerySidebar />
+        <GalleryPanel />
         <Link to="/design/sidebar" className="self-start text-fact text-body underline underline-offset-2">
           The sidebar on real data
         </Link>

@@ -91,6 +91,8 @@ export function FoldLine({
 }
 
 /** A section's head inside the panel: the title, a quiet fact beside it, and one text action at the right. */
+type SectionAction = { label: string; onClick: () => void };
+
 export function SectionHead({
   title,
   note,
@@ -99,22 +101,24 @@ export function SectionHead({
 }: {
   title: string;
   note?: ReactNode;
-  action?: { label: string; onClick: () => void };
+  /** One quiet action at the right, or a few. */
+  action?: SectionAction | SectionAction[];
   className?: string;
 }) {
   return (
     <div className={cn("flex items-baseline gap-(--space-gap) px-(--space-pad) pt-(--space-pad) pb-1", className)}>
       <h3 className="shrink-0 text-menu font-semibold leading-4.5 text-text">{title}</h3>
       <span className="min-w-0 flex-1 truncate text-fact leading-4.5 text-quiet">{note}</span>
-      {action ? (
+      {[action ?? []].flat().map((a) => (
         <button
+          key={a.label}
           type="button"
-          onClick={action.onClick}
+          onClick={a.onClick}
           className="shrink-0 cursor-pointer rounded-sm text-fact font-medium leading-4.5 text-body outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-field-line"
         >
-          {action.label}
+          {a.label}
         </button>
-      ) : null}
+      ))}
     </div>
   );
 }

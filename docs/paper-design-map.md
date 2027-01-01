@@ -23,6 +23,7 @@ Status words:
 - [Components: window and samples](#components-window-and-samples)
 - [Unused in Paper](#unused-in-paper)
 - [Still only in the old sidebar](#still-only-in-the-old-sidebar)
+- [Still only in the old panel](#still-only-in-the-old-panel)
 
 ## What differs in kind
 
@@ -238,6 +239,31 @@ deletes the old one.
 | App update notice, sample data badge, back and forward buttons | Window chrome, step 9 |
 | Collapse button and resizing | Window, step 9 |
 | Voice on a reply, the usage ring and its popover | Dictation lives in an old component; usage needs engine work |
+
+## Still only in the old panel
+
+The new panel (`components/next/PanelLive.tsx`, shown beside the sidebar at `/design/sidebar`) reads the same
+board, session, diff, notes and handoff as the old panel and dashboard. These parts are not in it yet. Each needs a
+home, or a decision to drop it, before step 10 deletes the old ones.
+
+| Old panel or dashboard | Why it is not in the new panel yet |
+| --- | --- |
+| Accept and Reject on a finished burst | The bridge has no call for `rex-effort accept` or `reject`, so the verdict line shows without its buttons |
+| Session tab: tokens spent, compactions, the account's usage limits | Limits move to the sidebar footer's usage popover (engine work); tokens and compactions have no drawing |
+| Inbox, Blocks and Bursts tabs | The sidebar shows them; the panel has no such tabs |
+| File tab for a file a chat links to | Chat, step 8 |
+| Changes: exclude patterns, the saved filter, recorded against current changes, split view | Not drawn, or drawn without a layout (split view) |
+| Changes: arrow keys through a diff's lines, and the reading position kept across reloads | Old code tied to the old diff view |
+| Changes: why there is nothing to show | The Changes tab hides while no file changed |
+| Checkouts: merge back, abandon and other lane actions; the checkout proposal; other efforts of the project | No drawing for a lane's actions |
+| Checkouts: a finished agent's unseen state | The lane reads the board alone, not what you have opened |
+| Work: opening a ticket, or a pull request that does not wait on you | Only a row that waits on you has a button |
+| Queued bursts as a list | A lane says Queued; the list has no drawing |
+| Burst recovery, answering a terminal prompt, effort settings, doctor, sweep, archive | Drawn as the effort row's menu; not wired yet |
+| The orchestrator's Started time | The board carries a block's last activity, not when it started |
+| A shell's command | The board carries the block's name, so the panel shows that |
+| A report's links to files | The report opens links in the browser |
+| Collapse, resizing and which tab a link opens | Window, step 9 |
 
 ## Not checked
 - Component bodies: each "App today" cell comes from file names, exports and local component names.

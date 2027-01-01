@@ -142,13 +142,14 @@ export function FileRow({
  * One line of a diff. The plus or minus sign stays beside the tint. plain is the calm form used in the chat:
  * no line number and no colour; added lines get a faint fill and removed lines are struck through.
  */
-export function DiffLine({ number, change = "same", code, plain = false }: { number?: number; change?: "same" | "added" | "removed"; code: string; plain?: boolean }) {
+export function DiffLine({ number, change = "same", code, plain = false, wrap = false }: { number?: number; change?: "same" | "added" | "removed"; code: string; plain?: boolean; wrap?: boolean }) {
   const mono = "font-mono text-fact leading-4.5";
   return (
     <div
       data-change={change}
       className={cn(
-        "flex h-4.5",
+        "flex min-h-4.5",
+        !wrap && "w-max min-w-full",
         plain ? change === "added" && "bg-hover" : change === "added" ? "bg-done/16" : change === "removed" && "bg-failed/16",
       )}
     >
@@ -159,7 +160,7 @@ export function DiffLine({ number, change = "same", code, plain = false }: { num
       <span
         className={cn(
           mono,
-          "whitespace-pre",
+          wrap ? "min-w-0 whitespace-pre-wrap break-all" : "whitespace-pre",
           plain ? (change === "removed" ? "text-quiet line-through" : "text-body") : change === "same" ? "text-body" : "text-text",
         )}
       >
