@@ -9,7 +9,7 @@ use crate::Shell;
 use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
 use crate::ui::menus::{self, Item};
-use crate::ui::sidebar::{self, RowKind, SidebarRow, SidebarRowParts};
+use crate::ui::sidebar::{self, Fold, RowKind, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{chat, panel, popovers, surface};
 
@@ -981,7 +981,7 @@ fn overlays_page(theme: &Theme) -> Vec<El> {
 
 /// Paper's "Row panel", row for row: the same pane, labels and samples, so the two pictures
 /// line up.
-fn rows_page(theme: &Theme) -> Vec<El> {
+fn rows_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     let label = |words: &str, below: f32| {
         el().px(tokens::PAD).pt(tokens::MARK).pb(below).child(
             text(words.to_owned())
@@ -1021,19 +1021,27 @@ fn rows_page(theme: &Theme) -> Vec<El> {
         nested: false,
         ..base.clone()
     };
+    let fold = |open: Fold| {
+        let toggle = |words: &str| {
+            let key = format!("g-fold-{open:?}-{words}");
+            Some((words.to_owned(), button(&key, words)))
+        };
+        sidebar::fold_line(toggle("4 finished"), toggle("3 shells"), open, theme)
+            .expect("a fold line with both toggles")
+    };
     let shell = SidebarRow {
         kind: RowKind::Shell,
         harness: None,
         ..base.clone()
     };
     let rows = vec![
-        label("Sidebar row· Team lead", 2.0),
+        label("Sidebar row · Team lead", 2.0),
         tree(SidebarRow {
             kind: RowKind::Lead,
             name: "Team lead",
             ..top.clone()
         }),
-        label("Sidebar row· effort: running, needs you, idle", 2.0),
+        label("Sidebar row · effort: running, needs you, idle", 2.0),
         tree(SidebarRow {
             kind: RowKind::Effort,
             name: "Mobile nav",
@@ -1054,7 +1062,7 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             ..top.clone()
         }),
         label(
-            "Sidebar row ·  burst: running, needs you, failed, merged",
+            "Sidebar row  ·  burst: running, needs you, failed, merged",
             2.0,
         ),
         tree(SidebarRow {
@@ -1084,7 +1092,7 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             ..base.clone()
         }),
         label(
-            "Sidebar row· finished and unseen, waiting, started by a burst",
+            "Sidebar row · finished and unseen, waiting, started by a burst",
             tokens::HALF_PAD,
         ),
         tree(SidebarRow {
@@ -1105,7 +1113,7 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             harness: Some("codex"),
             ..base.clone()
         }),
-        label("Sidebar row· hover, selected", tokens::HALF_PAD),
+        label("Sidebar row · hover, selected", tokens::HALF_PAD),
         tree(SidebarRow {
             name: "dependency-bump",
             pull_request: Some(PullRequest::Open),
@@ -1120,7 +1128,7 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             selected: true,
             ..top.clone()
         }),
-        label("Sidebar row ·  shell", tokens::HALF_PAD),
+        label("Sidebar row  ·  shell", tokens::HALF_PAD),
         tree(SidebarRow {
             name: "dev-server",
             port: Some(":5173"),
@@ -1144,7 +1152,14 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             ..shell.clone()
         }),
         label(
-            "Sidebar row· summary (drawn in the panel's Subagents)",
+            "Fold line · closed, finished open, shells open",
+            tokens::HALF_PAD,
+        ),
+        fold(Fold::None),
+        fold(Fold::Finished),
+        fold(Fold::Shells),
+        label(
+            "Sidebar row · summary (drawn in the panel's Subagents)",
             tokens::HALF_PAD,
         ),
         tree(SidebarRow {
@@ -1154,16 +1169,143 @@ fn rows_page(theme: &Theme) -> Vec<El> {
             ..top.clone()
         }),
     ];
-    vec![
+    let pane = |key: &'static str, parts: Vec<El>| {
         surface::glass(col(), theme)
-            .key("g-rows")
+            .key(key)
             .w(372.0)
             .self_start()
             .px(tokens::PAD + surface::EDGE)
             .pt(tokens::HALF_PAD + surface::EDGE)
             .pb(tokens::SYMBOL + surface::EDGE)
-            .children(rows),
-    ]
+            .children(parts)
+    };
+
+    // Paper's "Ask card panel", card for card.
+    let card = |key: &str,
+                owner: PixelKind,
+                name: &str,
+                harness: &str,
+                question: &str,
+                answers: Vec<El>| {
+        sidebar::ask_card(
+            button(&format!("g-ask-{key}"), name),
+            owner,
+            name,
+            Some(harness),
+            question,
+            answers,
+            theme,
+        )
+    };
+    let answer = |key: &str, words: &str, tone: Tone| {
+        controls::ask_button(button(&format!("g-ask-{key}"), words), words, tone, theme)
+    };
+    let mic = |key: &str, listening: bool| {
+        controls::voice_button(
+            button(&format!("g-ask-{key}"), "Dictate a reply"),
+            listening,
+            theme,
+        )
+    };
+    let tax = "The tax table has two rounding rules. Which one is right?";
+    let typing = "Type a reply, then press Enter";
+    let asks = vec![
+        label("Ask card", 2.0),
+        card(
+            "choices",
+            PixelKind::Burst,
+            "cart-summary",
+            "claude",
+            "Keep the old tax rounding, or switch to per-line?",
+            vec![
+                answer("keep", "Keep old", Tone::Primary),
+                answer("switch", "Switch to per-line", Tone::Secondary),
+                answer("reply", "Reply…", Tone::Text),
+            ],
+        ),
+        label("Ask card · from an effort’s orchestrator", tokens::HALF_PAD),
+        card(
+            "effort",
+            PixelKind::Effort,
+            "Orchestrator",
+            "claude",
+            "Ship behind a flag, or wait?",
+            vec![
+                answer("ship", "Ship behind a flag", Tone::Primary),
+                answer("wait", "Wait", Tone::Secondary),
+                answer("effort-reply", "Reply…", Tone::Text),
+            ],
+        ),
+        label("Ask card · no choices: reply or speak", tokens::HALF_PAD),
+        card(
+            "plain",
+            PixelKind::Burst,
+            "cart-summary",
+            "claude",
+            tax,
+            vec![
+                answer("plain-reply", "Reply…", Tone::Text),
+                mic("plain-mic", false),
+            ],
+        ),
+        label("Ask card · replying", tokens::HALF_PAD),
+        card(
+            "replying",
+            PixelKind::Burst,
+            "cart-summary",
+            "claude",
+            tax,
+            vec![
+                controls::reply_field(
+                    field(&g.reply, "g-ask-field", "Reply", |g| &mut g.reply),
+                    typing,
+                    theme,
+                ),
+                mic("replying-mic", false),
+            ],
+        ),
+        label("Ask card · listening", tokens::HALF_PAD),
+        card(
+            "listening",
+            PixelKind::Burst,
+            "cart-summary",
+            "claude",
+            tax,
+            vec![
+                controls::reply_field(
+                    field(&g.dictated, "g-ask-dictated", "Reply, dictating", |g| {
+                        &mut g.dictated
+                    }),
+                    typing,
+                    theme,
+                ),
+                mic("listening-mic", true),
+            ],
+        ),
+        label(
+            "Ask card · long question: three lines, then Open",
+            tokens::HALF_PAD,
+        ),
+        card(
+            "long",
+            PixelKind::Burst,
+            "cart-summary",
+            "codex",
+            "The tax table has two rounding rules and the old tests assume half-up on every \
+             line. Before I change the rounding I need to know which of the two the finance \
+             team signed off on.",
+            vec![answer("open", "Open", Tone::Text)],
+        ),
+        label("Ask button · primary, secondary, text", 2.0),
+        row()
+            .gap(tokens::HALF_PAD)
+            .px(tokens::PAD)
+            .pt(tokens::HALF_PAD)
+            .child(answer("b-keep", "Keep old", Tone::Primary))
+            .child(answer("b-switch", "Switch to per-line", Tone::Secondary))
+            .child(answer("b-reply", "Reply…", Tone::Text)),
+    ];
+    vec![pane("g-rows", rows), pane("g-asks", asks)]
 }
 
 pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
@@ -1174,7 +1316,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Marks => marks_page(&theme),
         Page::Controls => controls_page(g, &theme),
         Page::Overlays => overlays_page(&theme),
-        Page::Rows => rows_page(&theme),
+        Page::Rows => rows_page(g, &theme),
     };
     el().key("glass-gallery")
         .w_full()

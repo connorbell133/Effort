@@ -5,8 +5,9 @@
 use rune::{Cx, El, TextEdit, Tx, el, row, text_input};
 
 use crate::Shell;
-use crate::ui::marks::{PixelStatus, PullRequest};
-use crate::ui::sidebar::{self, AskParts, Fold, RowKind, Sidebar, SidebarRow, SidebarRowParts};
+use crate::ui::controls::Tone;
+use crate::ui::marks::{PixelKind, PixelStatus, PullRequest};
+use crate::ui::sidebar::{self, Fold, RowKind, Sidebar, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{controls, surface};
 
@@ -21,6 +22,8 @@ pub struct Preview {
     stopped: bool,
     search: TextEdit,
     reply: TextEdit,
+    /// The ask card shows its reply field in place of "Reply…".
+    replying: bool,
 }
 
 impl Default for Preview {
@@ -34,6 +37,7 @@ impl Default for Preview {
             stopped: true,
             search: TextEdit::default(),
             reply: TextEdit::default(),
+            replying: false,
         }
     }
 }
@@ -281,34 +285,47 @@ fn ask_card(p: &Preview, sample: &Sample, question: &str, theme: &Theme) -> El {
         .label(format!("Reply to {name}"))
         .description("Your answer to the question. Return sends it.")
         .on_edit_opt(|s: &mut Shell| s.glass.as_mut().map(|p| &mut p.reply))
-        .on_submit(on(|p| p.reply = TextEdit::default()));
+        .on_submit(on(|p| {
+            p.reply = TextEdit::default();
+            p.replying = false;
+        }));
+    let reply = if p.replying {
+        controls::reply_field(field, "Type a reply, then press Enter", theme)
+    } else {
+        controls::ask_button(
+            button(
+                format!("glass-ask-reply:{name}"),
+                "Reply".into(),
+                format!("Opens a field here to answer {name}."),
+            )
+            .on_press(on(|p| p.replying = true)),
+            "Reply…",
+            Tone::Text,
+            theme,
+        )
+    };
+    let mic = controls::voice_button(
+        button(
+            format!("glass-ask-dictate:{name}"),
+            "Dictate".into(),
+            "Dictates a reply. Not connected in this preview.".into(),
+        )
+        .on_press(on(|_| {})),
+        false,
+        theme,
+    );
     sidebar::ask_card(
+        button(
+            format!("glass-ask-open:{name}"),
+            format!("Open {name}"),
+            format!("Opens the conversation with {name} to read the whole question."),
+        )
+        .on_press(on(move |p| p.selected = name)),
+        PixelKind::Burst,
         name,
         sample.harness,
         question,
-        AskParts {
-            open: button(
-                format!("glass-ask-open:{name}"),
-                format!("Open {name}"),
-                format!("Opens the conversation with {name} to read the whole question."),
-            )
-            .on_press(on(move |p| p.selected = name)),
-            reply: Some((
-                field,
-                button(
-                    format!("glass-ask-dictate:{name}"),
-                    "Dictate".into(),
-                    "Dictates a reply. Not connected in this preview.".into(),
-                )
-                .on_press(on(|_| {})),
-                button(
-                    format!("glass-ask-send:{name}"),
-                    "Send".into(),
-                    format!("Sends your reply to {name}. The preview only clears the field."),
-                )
-                .on_press(on(|p| p.reply = TextEdit::default())),
-            )),
-        },
+        vec![reply, mic],
         theme,
     )
 }

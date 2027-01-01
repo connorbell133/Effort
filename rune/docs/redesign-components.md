@@ -205,6 +205,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | NoteRow | States, "Panel · orchestrator tabs", Notes | glass-controls |
 | SectionHead | States, "Panel · orchestrator tabs", Notes | glass-controls |
 | SidebarRow | Components · sidebar, "Rows", all 17 rows at the same offsets; summary on Screens, "Window · burst working" | glass-rows |
+| FoldLine | Components · sidebar, "Rows", the three fold lines at the same offsets | glass-rows |
+| AskCard | Components · sidebar, "Ask cards", all six cards at the same offsets | glass-rows |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -233,11 +235,11 @@ One entry per Paper component, alphabetical.
   - States: rest, picked; note present or absent.
 - [x] **AskButton**: small answer or action button.
   - States: tone primary, secondary, text, needs, finished, failed.
-- [~] **AskCard**: sidebar card for a block that is asking.
+- [x] **AskCard**: sidebar card for a block that is asking.
   - States: owner burst, effort; model claude, codex, none; any content in its slot (answer
-    buttons, or the reply field with VoiceButton and text buttons).
+    buttons, "Reply…" with VoiceButton, the reply field with VoiceButton, or only "Open").
   - Uses: PixelSymbol, ModelMark, AskButton.
-  - Built so far without: owner effort.
+  - Not in Paper, kept from Rune: the card's head is pressable and opens the conversation.
 - [ ] **AskPin**: the question pinned above the composer until answered.
   - States: kind burst, effort, lead; detail, code box, stepper ("1 of 3") and answers each present
     or absent; attached to the composer (flat bottom corners) or not.
@@ -292,7 +294,7 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol.
 - [ ] **FileRow**: a changed file with a fold chevron and line counts.
   - States: closed, open; change edited, new, deleted; each count present or absent.
-- [~] **FoldLine**: the toggles for finished bursts and shells under an effort.
+- [x] **FoldLine**: the toggles for finished bursts and shells under an effort.
   - States: finished only, shells only, both; open none, finished, shells.
 - [~] **FooterBar**: the sidebar's bottom bar.
   - States: Project link shown or hidden; usage ring none, ok, low, open.

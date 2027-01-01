@@ -1,59 +1,49 @@
 use rune::{El, col, el, row, text};
 
-use crate::ui::controls::{self, Tone};
+use crate::ui::controls;
 use crate::ui::marks::{self, PixelKind, PixelStatus};
 use crate::ui::tokens::{self, Theme};
 
-/// The parts of an ask card that can be pressed or typed in.
-pub struct AskParts {
-    /// Opens the burst's conversation.
-    pub open: El,
-    /// The reply: a text input, a dictation button and Send. Left out where the question has
-    /// choices to pick from, which the conversation shows.
-    pub reply: Option<(El, El, El)>,
-}
-
-/// A burst that asks, in place of its sidebar row: its question cut to three lines, and a reply.
+/// A block that asks, in place of its sidebar row: who asks, the question cut to three lines,
+/// and the answers.
+///
+/// `open` is the card's head, which opens the conversation; it carries its own key, name and
+/// handler. `owner` is the symbol: a burst's circle, or an effort's lane for its orchestrator.
+/// `answers` are already-styled controls in order: answer buttons, "Reply…" and the microphone,
+/// the reply field while replying, or only "Open" when the question is too long to answer here.
 pub fn ask_card(
+    open: El,
+    owner: PixelKind,
     name: &str,
     harness: Option<&str>,
     question: &str,
-    parts: AskParts,
+    answers: Vec<El>,
     theme: &Theme,
 ) -> El {
-    let head = row()
+    let head = controls::focus(open, theme)
         .h(tokens::ROW_LINE_H)
         .gap(tokens::GAP)
         .center_y()
-        .child(marks::pixel_symbol(
-            PixelKind::Burst,
-            PixelStatus::Asks,
-            theme,
-        ))
+        .radius(tokens::RADIUS_SMALL)
+        .child(marks::pixel_symbol(owner, PixelStatus::Asks, theme))
         .child(
             text(name.to_owned())
                 .font(tokens::ROW_SEMIBOLD)
                 .color(theme.text)
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .a11y_hidden(),
         )
         .child(match harness {
             Some(harness) => marks::model_mark(harness, theme),
             None => marks::empty_mark(),
         });
-    let mut actions = row().gap(tokens::TIGHT + 2.0).center_y();
-    if let Some((field, mic, send)) = parts.reply {
-        actions = actions
-            .child(controls::reply_field(field, "Reply", theme))
-            .child(controls::voice_button(mic, false, theme))
-            .child(controls::ask_button(send, "Send", Tone::Text, theme));
-    }
-    actions = actions.child(controls::ask_button(parts.open, "Open", Tone::Text, theme));
     el().py(2.0).pl(tokens::INDENT).child(
         col()
             .grow(1.0)
             .min_w(0.0)
+            .gap(tokens::GAP)
             .radius(tokens::RADIUS_CARD)
             .fill(theme.raised)
             .px(tokens::PAD)
@@ -69,7 +59,7 @@ pub fn ask_card(
                             .color(theme.body)
                             .max_lines(3),
                     )
-                    .child(actions),
+                    .child(row().gap(tokens::HALF_PAD).center_y().children(answers)),
             ),
     )
 }
