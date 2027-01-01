@@ -8,6 +8,7 @@ use rune::{Color, Cx, El, Icon, TextEdit, Tx, col, el, icon, row, text, text_inp
 use crate::Shell;
 use crate::ui::controls::{self, Tone};
 use crate::ui::marks::{self, PixelKind, PixelStatus, PullRequest};
+use crate::ui::overlays::{self, Item};
 use crate::ui::tokens::{self, Theme};
 use crate::ui::{sidebar, surface};
 
@@ -17,6 +18,7 @@ pub enum Page {
     Foundations,
     Marks,
     Controls,
+    Overlays,
 }
 
 /// The gallery's page and what has been typed into its sample fields.
@@ -649,6 +651,344 @@ fn controls_page(g: &Gallery, theme: &Theme) -> Vec<El> {
     vec![buttons, fields, lines]
 }
 
+/// Overlays sit straight on the backdrop, as they do over the window, so their blur shows.
+fn overlays_page(theme: &Theme) -> Vec<El> {
+    const MENU_W: f32 = 190.0;
+    let pane = |key: &str, name: &str| {
+        col()
+            .key(key.to_owned())
+            .role("menu")
+            .label(name.to_owned())
+    };
+    let item = |key: &str, says: Item| {
+        overlays::menu_item(button(key, says.label).role("menuitem"), says, theme)
+    };
+    let plain = |key: &str, label: &'static str| {
+        item(
+            key,
+            Item {
+                label,
+                ..Item::default()
+            },
+        )
+    };
+    let stack = |name: &str, samples: Vec<El>| {
+        col()
+            .gap(tokens::GAP)
+            .child(caption(name, theme))
+            .children(samples)
+    };
+    let menus = col()
+        .gap(tokens::INDENT)
+        .child(stack(
+            "Filter menu",
+            vec![overlays::menu(
+                pane("g-menu-filter", "Filter"),
+                MENU_W,
+                vec![
+                    item(
+                        "g-filter-show",
+                        Item {
+                            label: "Show",
+                            shortcut: "All  ›",
+                            ..Item::default()
+                        },
+                    ),
+                    item(
+                        "g-filter-sort",
+                        Item {
+                            label: "Sort by",
+                            shortcut: "Status  ›",
+                            ..Item::default()
+                        },
+                    ),
+                    overlays::menu_divider(theme),
+                    item(
+                        "g-filter-top",
+                        Item {
+                            label: "Top-level bursts only",
+                            checked: true,
+                            ..Item::default()
+                        },
+                    ),
+                    overlays::menu_divider(theme),
+                    plain("g-filter-reset", "Reset to defaults"),
+                ],
+                theme,
+            )],
+        ))
+        .child(stack(
+            "Burst and Team lead menu · first item lit",
+            vec![overlays::menu(
+                pane("g-menu-burst", "Burst"),
+                MENU_W,
+                vec![
+                    item(
+                        "g-burst-open",
+                        Item {
+                            label: "Open in Rex",
+                            lit: true,
+                            ..Item::default()
+                        },
+                    ),
+                    plain("g-burst-copy", "Copy block id"),
+                ],
+                theme,
+            )],
+        ))
+        .child(stack(
+            "RowMenu · the same, on its own pane",
+            vec![overlays::row_menu(
+                pane("g-menu-row", "Row"),
+                vec![
+                    item(
+                        "g-row-open",
+                        Item {
+                            label: "Open in Rex",
+                            lit: true,
+                            ..Item::default()
+                        },
+                    ),
+                    plain("g-row-copy", "Copy block id"),
+                ],
+                theme,
+            )],
+        ))
+        .child(stack(
+            "Changes more menu",
+            vec![overlays::menu(
+                pane("g-menu-changes", "Changes"),
+                MENU_W,
+                vec![
+                    plain("g-changes-expand", "Expand all files"),
+                    item(
+                        "g-changes-wrap",
+                        Item {
+                            label: "Wrap long lines",
+                            checked: true,
+                            ..Item::default()
+                        },
+                    ),
+                    overlays::menu_divider(theme),
+                    plain("g-changes-split", "Split view"),
+                ],
+                theme,
+            )],
+        ));
+    let more_menus = col()
+        .gap(tokens::INDENT)
+        .child(stack(
+            "Effort menu · a red item",
+            vec![overlays::menu(
+                pane("g-menu-effort", "Effort"),
+                MENU_W,
+                vec![
+                    plain("g-effort-burst", "New burst…"),
+                    plain("g-effort-settings", "Effort settings…"),
+                    plain("g-effort-doctor", "Doctor"),
+                    overlays::menu_divider(theme),
+                    plain("g-effort-sweep", "Sweep finished work…"),
+                    item(
+                        "g-effort-archive",
+                        Item {
+                            label: "Archive effort…",
+                            danger: true,
+                            ..Item::default()
+                        },
+                    ),
+                ],
+                theme,
+            )],
+        ))
+        .child(stack(
+            "Project picker",
+            vec![overlays::menu(
+                pane("g-menu-project", "Projects"),
+                MENU_W,
+                vec![
+                    overlays::menu_host("studio", true, theme),
+                    item(
+                        "g-project-storefront",
+                        Item {
+                            label: "storefront",
+                            checked: true,
+                            ..Item::default()
+                        },
+                    ),
+                    item(
+                        "g-project-marketing",
+                        Item {
+                            label: "marketing-site",
+                            alert: "2 need you",
+                            ..Item::default()
+                        },
+                    ),
+                    overlays::menu_host("laptop · not reachable", false, theme),
+                    plain("g-project-mobile", "mobile-app"),
+                    overlays::menu_divider(theme),
+                    plain("g-project-add", "Add project…"),
+                ],
+                theme,
+            )],
+        ))
+        .child(stack(
+            "MenuCaption, and an item with a command and a note",
+            vec![overlays::menu(
+                pane("g-menu-slash", "Commands"),
+                MENU_W + 90.0,
+                vec![
+                    overlays::menu_caption("Show", theme),
+                    item(
+                        "g-slash-compact",
+                        Item {
+                            label: "/compact",
+                            note: "Shorten the conversation",
+                            code: true,
+                            ..Item::default()
+                        },
+                    ),
+                    item(
+                        "g-slash-open",
+                        Item {
+                            label: "Open in Rex",
+                            shortcut: "⌘O",
+                            ..Item::default()
+                        },
+                    ),
+                ],
+                theme,
+            )],
+        ));
+    let usage = stack(
+        "UsagePopover · two plans and a gateway",
+        vec![overlays::usage_popover(
+            col().key("g-usage").role("dialog").label("Usage"),
+            button("g-usage-choose", "Choose what shows here"),
+            vec![
+                overlays::usage_provider(
+                    Some("claude"),
+                    "Claude",
+                    "Max plan",
+                    false,
+                    vec![
+                        controls::usage_row(
+                            "5-hour",
+                            "Resets 5:10 PM",
+                            "29% used",
+                            0.29,
+                            false,
+                            theme,
+                        ),
+                        controls::usage_row(
+                            "Weekly",
+                            "Resets Sat 5:00 AM",
+                            "82% used",
+                            0.82,
+                            true,
+                            theme,
+                        ),
+                    ],
+                    theme,
+                ),
+                overlays::usage_provider(
+                    Some("codex"),
+                    "Codex",
+                    "Plus plan",
+                    true,
+                    vec![
+                        controls::usage_row(
+                            "5-hour",
+                            "Resets 6:40 PM",
+                            "12% used",
+                            0.12,
+                            false,
+                            theme,
+                        ),
+                        controls::usage_row(
+                            "Weekly",
+                            "Resets Mon 9:00 AM",
+                            "46% used",
+                            0.46,
+                            false,
+                            theme,
+                        ),
+                    ],
+                    theme,
+                ),
+                overlays::usage_provider(
+                    None,
+                    "Vercel AI Gateway",
+                    "Pay as you go",
+                    true,
+                    vec![
+                        controls::usage_row(
+                            "This month",
+                            "of $50 budget",
+                            "$14.20",
+                            0.284,
+                            false,
+                            theme,
+                        ),
+                        controls::usage_row("deepseek-chat", "", "$9.80", 0.0, false, theme),
+                        controls::usage_row("deepseek-reasoner", "", "$4.40", 0.0, false, theme),
+                    ],
+                    theme,
+                ),
+            ],
+            theme,
+        )],
+    );
+    let fact = |label: &str, value: &str| overlays::hover_card_fact(label, value, theme);
+    let cards = col()
+        .gap(tokens::INDENT)
+        .child(stack(
+            "ConfirmDialog",
+            vec![overlays::confirm_dialog(
+                col()
+                    .key("g-confirm")
+                    .role("dialog")
+                    .label("Retire 2 bursts?"),
+                "Retire 2 bursts?",
+                "promo-codes and docs-refresh will stop and leave the sidebar. Their branches \
+                 and pull requests stay.",
+                (button("g-confirm-cancel", "Cancel"), "Cancel"),
+                (button("g-confirm-retire", "Retire"), "Retire"),
+                theme,
+            )],
+        ))
+        .child(stack(
+            "HoverCard · with a note, without",
+            vec![
+                overlays::hover_card(
+                    col().key("g-hover").role("tooltip").label("promo-codes"),
+                    "promo-codes",
+                    "CI failed 20 minutes ago",
+                    "Left to do: the expired-code test still fails.",
+                    vec![
+                        fact("Pull request", "#129, checks failing"),
+                        fact("Branch", "promo-codes"),
+                        fact("Checkout", "storefront, writer"),
+                        fact("Agent", "Codex, builder profile"),
+                        fact("Started by", "Checkout"),
+                    ],
+                    theme,
+                ),
+                overlays::hover_card(
+                    col()
+                        .key("g-hover-plain")
+                        .role("tooltip")
+                        .label("cart-summary"),
+                    "cart-summary",
+                    "Working for 4 minutes",
+                    "",
+                    vec![fact("Branch", "cart-summary")],
+                    theme,
+                ),
+            ],
+        ));
+    vec![menus, more_menus, usage, cards]
+}
+
 pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
     let theme = Theme::glass();
     let (width, height) = cx.window_size();
@@ -656,6 +996,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Shell>) -> El {
         Page::Foundations => foundations_page(&theme),
         Page::Marks => marks_page(&theme),
         Page::Controls => controls_page(g, &theme),
+        Page::Overlays => overlays_page(&theme),
     };
     el().key("glass-gallery")
         .w_full()

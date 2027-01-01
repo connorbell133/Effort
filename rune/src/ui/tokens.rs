@@ -25,6 +25,10 @@ pub struct Theme {
     pub field_line: Color,
     pub field: Color,
     pub shadow: Color,
+    /// The row menu's heavier shadow.
+    pub shadow_deep: Color,
+    /// A menu or popover: the raised fill laid over the glass tint.
+    pub overlay: Color,
     pub text: Color,
     pub body: Color,
     pub quiet: Color,
@@ -74,6 +78,10 @@ impl Theme {
             field_line: white(0x6b),
             field: black(0x40),
             shadow: black(0x66),
+            shadow_deep: black(0x80),
+            // `raised` (white at 9 %) over `surface` (#1e1a1c at 80 %), worked out as CSS
+            // blends them; change it with either.
+            overlay: solid("#373335").alpha(0.818),
             text: white(0xf0),
             body: white(0xb8),
             quiet: white(0xa3),
@@ -135,6 +143,8 @@ pub const ROW_INSET: f32 = 7.0;
 // Sizes.
 /// A small control: a text button, a reply field.
 pub const ROW_H: f32 = 26.0;
+/// A menu item, and a dialog's button.
+pub const ITEM_H: f32 = 30.0;
 /// A square button in the composer and the chat's top bar.
 pub const CONTROL: f32 = 28.0;
 /// A bar or a field that spans its pane: the sidebar's header, search field and footer, a tab
@@ -162,6 +172,8 @@ pub const SIDEBAR_W: f32 = 332.0;
 
 // Radii.
 pub const RADIUS_SMALL: f32 = 4.0;
+/// A menu item. Paper writes this one as a number, not a token.
+pub const RADIUS_ITEM: f32 = 5.0;
 pub const RADIUS_ROW: f32 = 6.0;
 /// Code blocks and images.
 pub const RADIUS_LARGE: f32 = 8.0;

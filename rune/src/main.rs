@@ -381,6 +381,9 @@ fn shell() -> AppSpec<Shell> {
             ("glass-marks", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Marks))
             }),
+            ("glass-overlays", |s| {
+                s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Overlays))
+            }),
             ("glass-controls", |s| {
                 s.gallery = Some(glass_gallery::Gallery::new(glass_gallery::Page::Controls))
             }),

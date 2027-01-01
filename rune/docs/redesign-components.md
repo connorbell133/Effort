@@ -55,7 +55,7 @@ These are on the Components, States or Screens pages as plain layers. Each needs
 
 - [~] **Reply field**: the inline field in an ask card ("Type a reply, then press Enter"), also
   shown holding dictated text while the voice button listens.
-- [ ] **Project picker rows**: a host header (status dot and name, such as "laptop · not
+- [x] **Project picker rows**: a host header (status dot and name, such as "laptop · not
   reachable") and a project row with an amber count ("2 need you").
 - [ ] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
   and "Send rejection". Shows in the panel after "Reject…".
@@ -165,6 +165,8 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 - Queue labels: the Components sheet says "Queued"; Screens and States say "Next" and "Then".
 - Context: the burst panel says "Used 62%", the orchestrator panel "64% left", the composer "12%
   left" and "12% context left".
+- ConfirmDialog and HoverCard are filled with the raised colour alone, which is see-through off a
+  sheet. Rune puts them on the menu's blurred fill.
 - The effort row menu has two lists; the longer one, on the orchestrator tabs drawing, is newer.
 - PullRequestMark draws open, failed and ready alike, as decided; only the row's note tells them
   apart.
@@ -226,7 +228,7 @@ One entry per Paper component, alphabetical.
     joined to a pin above (flat top corners) or not; model claude, codex.
   - Uses: ModelMark, VoiceButton. Icons: remove, attach, send.
   - Not in Paper: the model picker menu, the attach picker, file chips, slash and @ menus.
-- [ ] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
+- [~] **ConfirmDialog**: confirmation with Cancel and a filled confirm button. One state.
   - Not in Paper: a scrim behind it.
 
 ### D to M
@@ -263,10 +265,10 @@ One entry per Paper component, alphabetical.
   - Built so far without: the collapse button, unframed.
 - [~] **HealthLine**: a failure strip above the sidebar footer.
   - States: with or without the action.
-- [ ] **HoverCard**: a detail card for a block.
+- [~] **HoverCard**: a detail card for a block.
   - States: note shown or hidden; any list of facts.
   - Uses: HoverCardFact.
-- [ ] **HoverCardFact**: one label and value row in a hover card. One state.
+- [~] **HoverCardFact**: one label and value row in a hover card. One state.
 - [ ] **ImageGrid**: rows of chat images.
   - States: one, two or three per row; a short last row.
   - Uses: ChatImage.
@@ -274,11 +276,11 @@ One entry per Paper component, alphabetical.
 - [ ] **LaneAgent**: the block working in a checkout.
   - States: status running, asks, failed, unseen, waiting, idle; name shown or hidden.
   - Uses: PixelSymbol.
-- [ ] **Menu**: the popup menu container.
+- [x] **Menu**: the popup menu container.
   - States: width. Holds MenuItem, MenuDivider, MenuCaption.
-- [ ] **MenuCaption**: a section heading in a menu. One state.
-- [ ] **MenuDivider**: a separator in a menu. One state.
-- [ ] **MenuItem**: one menu row.
+- [~] **MenuCaption**: a section heading in a menu. One state.
+- [x] **MenuDivider**: a separator in a menu. One state.
+- [x] **MenuItem**: one menu row.
   - States: rest, hover; note, shortcut and check mark each present or absent; monospace label;
     danger (red label).
   - Not in Paper: disabled, submenu, leading icon.
@@ -309,7 +311,7 @@ One entry per Paper component, alphabetical.
     still frame; the Rune build steps the dither through eight frames.
 - [x] **PullRequestMark**: a pull request state mark.
   - States: open, failed and ready (drawn alike); merged (purple merge curve); none (empty slot).
-- [ ] **RowMenu**: the menu of a row's actions.
+- [~] **RowMenu**: the menu of a row's actions.
   - States: burst and Team lead ("Open in Rex", "Copy block id"); effort ("Sweep finished work…",
     "Archive effort…").
   - Uses: MenuItem.
@@ -347,12 +349,12 @@ One entry per Paper component, alphabetical.
   - Uses: PixelSymbol, PullRequestMark, ModelMark. Icons: terminal, chevron down and right, more.
   - On demand: hover swaps the model mark (or port) for the more button, which opens the row menu.
   - Built so far without: kind summary, the hover more button.
-- [ ] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
+- [~] **UsagePopover**: floating panel with usage for each pinned subscription or gateway.
   - States: width; one UsageProvider per provider. Header "Usage" and the link "Choose what shows
     here".
   - Uses: UsageProvider, UsageRow.
   - Not in Paper: what "Choose what shows here" opens.
-- [ ] **UsageProvider**: one provider's block inside the usage popover.
+- [~] **UsageProvider**: one provider's block inside the usage popover.
   - States: mark claude, codex, none (plain square); divider above present or absent.
   - Uses: ModelMark, UsageRow.
 - [~] **UsageRow**: one limit or spend line with an optional bar.

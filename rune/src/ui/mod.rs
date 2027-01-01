@@ -4,9 +4,10 @@
 //! 1. `tokens`: the theme. The only place a colour, text style or radius is written.
 //! 2. `surface`: the window's backdrop and the glass pane.
 //! 3. `marks`: pixel symbols, the pull request and model marks, icons.
-//! 4. `controls`: buttons, the search field, labels, the progress bar.
-//! 5. `rows`: the tree row, the ask card, the fold line.
-//! 6. `sidebar`: the sidebar, laid out from the layers above.
+//! 4. `controls`: buttons, fields, meters, and the small labelled lines of a panel.
+//! 5. `overlays`: menus, the usage popover, the confirm dialog, the hover card.
+//! 6. `rows`: the tree row, the ask card, the fold line.
+//! 7. `sidebar`: the sidebar, laid out from the layers above.
 //!
 //! A block takes plain values and draws. It never reads the app's state or the engine: where a
 //! block can be pressed or typed in, its caller hands it an element that already carries the
@@ -15,6 +16,7 @@
 
 pub mod controls;
 pub mod marks;
+pub mod overlays;
 pub mod rows;
 pub mod sidebar;
 pub mod surface;
