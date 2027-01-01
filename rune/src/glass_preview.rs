@@ -76,10 +76,12 @@ impl Preview {
 
     /// The preview of one of the right panel's drawings, for a scene that shows it.
     pub fn panel(scene: crate::glass_panel_preview::Scene) -> Self {
-        Self {
+        let mut preview = Self {
             panel: Some(scene),
             ..Self::default()
-        }
+        };
+        preview.fields.rejecting = scene == crate::glass_panel_preview::Scene::BurstReportRejecting;
+        preview
     }
 }
 

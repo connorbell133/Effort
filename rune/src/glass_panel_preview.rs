@@ -10,7 +10,7 @@ use crate::ui::marks::{PixelStatus, PullRequest};
 use crate::ui::menus::{self, Item};
 use crate::ui::panel::tabs::{
     self, BurstDetails, ChangedFile, Changes, Checkouts, EffortDetails, Handoff, Lane, Notes,
-    Report,
+    Rejecting, Report,
 };
 use crate::ui::panel::{
     self, Change, ChangesSummary, CheckoutLane, FileChange, FileRow, ReportLine, Tab, Verdict,
@@ -33,6 +33,9 @@ pub enum Scene {
     BurstChangesMore,
     /// "Panel · Report".
     BurstReport,
+    /// The same after "Reject…" is pressed, which Paper does not draw: the reason form in the
+    /// verdict's place.
+    BurstReportRejecting,
     /// "Panel · Details, working burst".
     BurstDetails,
     /// "Panel · Details, merge waiting".
@@ -68,6 +71,8 @@ pub struct Fields {
     filter: TextEdit,
     /// A filter that matches no file.
     no_match: TextEdit,
+    /// The Report tab shows the reject reason form in the verdict's place.
+    pub(crate) rejecting: bool,
 }
 
 impl Default for Fields {
@@ -77,6 +82,7 @@ impl Default for Fields {
             reason: TextEdit::new("Refunds to a gift card are not covered by tests"),
             filter: TextEdit::new("totals"),
             no_match: TextEdit::new("README"),
+            rejecting: false,
         }
     }
 }
@@ -99,6 +105,22 @@ fn button(key: &str, name: &str) -> El {
         .label(name.to_owned())
         .description("Not connected in this preview.")
         .on_press(|_: &mut Shell, _: &mut Tx| {})
+}
+
+/// A sample button that opens or closes the reject reason form, and puts focus on `focus`:
+/// the form's field once it shows, or the button that opened it.
+fn rejects(key: &str, name: &str, open: bool, focus: &'static str) -> El {
+    row()
+        .key(format!("glass-panel-{key}"))
+        .role("button")
+        .label(name.to_owned())
+        .description("Shows or hides the reject reason form. Nothing is sent in this preview.")
+        .on_press(move |s: &mut Shell, tx: &mut Tx| {
+            if let Some(preview) = &mut s.glass {
+                preview.fields.rejecting = open;
+            }
+            tx.focus_when_shown(focus, false);
+        })
 }
 
 /// A tab strip: each tab's name and count, with `open` lit. `burst`: a burst's strip, which
@@ -294,8 +316,20 @@ fn burst_changes(filter: Option<&Fields>, menu: bool, theme: &Theme) -> Vec<El> 
     )
 }
 
-fn burst_report(theme: &Theme) -> Vec<El> {
+/// A burst's Report. "Reject…" puts the reason form in the verdict's place, as the maintainer
+/// decided; Cancel and Send rejection bring the verdict back.
+fn burst_report(fields: &Fields, theme: &Theme) -> Vec<El> {
     use ReportLine::{Heading, Paragraph, Point};
+    const REASON: &str = "glass-panel-reject-reason";
+    const REJECT: &str = "glass-panel-reject";
+    let rejecting = fields.rejecting.then(|| Rejecting {
+        recipient: "gift-cards",
+        field: field(&fields.reason, "reject-reason", "What is missing?", |f| {
+            &mut f.reason
+        }),
+        cancel: rejects("reject-cancel", "Cancel", false, REJECT),
+        send: rejects("reject-send", "Send rejection", false, REJECT),
+    });
     tabs::report(
         Report {
             title: "Gift card redemption",
@@ -327,7 +361,8 @@ fn burst_report(theme: &Theme) -> Vec<El> {
             verdict: Verdict::Waiting,
             reason: "",
             accept: button("accept", "Accept"),
-            reject: button("reject", "Reject"),
+            reject: rejects("reject", "Reject", true, REASON),
+            rejecting,
         },
         theme,
     )
@@ -748,7 +783,10 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes(None, true, &theme),
         ),
-        Scene::BurstReport => (strip(&REPORT, "Report", true, &theme), burst_report(&theme)),
+        Scene::BurstReport | Scene::BurstReportRejecting => (
+            strip(&REPORT, "Report", true, &theme),
+            burst_report(fields, &theme),
+        ),
         Scene::BurstChangesNoMatch => (
             strip(&CHANGES, "Changes", true, &theme),
             burst_changes_no_match(fields, &theme),
@@ -842,6 +880,33 @@ mod tests {
     use crate::glass_preview::Preview;
     use crate::tests::{rect, window_sized};
 
+    /// "Reject…" puts the reason form where the verdict was and Cancel brings the verdict
+    /// back; the report above stays where it is.
+    #[test]
+    fn reject_swaps_the_verdict_for_the_reason_form_and_cancel_swaps_it_back() {
+        let mut rt = window_sized((404.0, 800.0));
+        rt.update(|s, _| s.glass = Some(Preview::panel(Scene::BurstReport)));
+        rt.frame(0.0);
+        let drawn = |rt: &rune::Runtime<Shell>, key: &str| {
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+        };
+        let press = |rt: &mut rune::Runtime<Shell>, key: &str| {
+            rt.click(key);
+            rt.settle_all();
+            rt.frame(0.0);
+        };
+        let verdict = rect(&rt, "glass-panel-reject");
+        assert!(!drawn(&rt, "glass-panel-reject-reason"));
+        press(&mut rt, "glass-panel-reject");
+        assert!(drawn(&rt, "glass-panel-reject-reason") && !drawn(&rt, "glass-panel-accept"));
+        // The form starts where the verdict's line did: its field is under the first line.
+        let field = rect(&rt, "glass-panel-reject-reason");
+        assert!(field[1] > verdict[1] && field[1] < verdict[1] + 60.0);
+        press(&mut rt, "glass-panel-reject-cancel");
+        assert!(!drawn(&rt, "glass-panel-reject-reason"));
+        assert_eq!(rect(&rt, "glass-panel-reject"), verdict);
+    }
+
     /// Each drawing's panel is as wide and as tall as Paper draws it.
     #[test]
     fn each_panel_is_the_size_paper_draws_it() {
@@ -851,6 +916,9 @@ mod tests {
             (Scene::BurstDetailsMerged, 302.0),
             (Scene::BurstChanges, 427.0),
             (Scene::BurstReport, 648.5),
+            // Not drawn: the report's 648.5 with the form's 132 and a hairline where the
+            // verdict's 43 were.
+            (Scene::BurstReportRejecting, 738.5),
             // Paper's 210 and the filter field, which the maintainer decided stays.
             (Scene::BurstChangesNoMatch, 210.0 + tokens::BAR_H),
             (Scene::BurstChangesFilter, 229.0),

@@ -60,9 +60,10 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   reachable") and a project row with an amber count ("2 need you").
 - [x] **Reject reason form**: "What is missing? This is sent to gift-cards.", a text area, "Cancel"
   and "Send rejection". Shows in the panel after "Reject…".
-  - Not in Paper: the empty field (it keeps Rune's "What is missing?" placeholder), focus (the
-    border thickens in the text colour, as the search field's does), and whether the form
-    replaces the verdict line or sits under the report. Paper draws it alone in a panel.
+  - Not in Paper: the empty field (it keeps Rune's "What is missing?" placeholder) and focus
+    (the border thickens in the text colour, as the search field's does). Paper draws the
+    form alone in a panel; the maintainer decided it takes the verdict line's place in the
+    Report tab (see "Burst Report").
 - [x] **Changes filter field**: a file filter input with a clear button, inline above the list.
   It is as wide as the panel's lines, so its edges sit 12 outside the text above and below it,
   as drawn. The maintainer decided it stays that way.
@@ -246,8 +247,12 @@ Burst panel:
   - The field is as wide as the panel's inside, 12 wider each side than the lines around it,
     as Paper draws it.
 - [x] **Burst Report**: the Report body, then the VerdictBar.
-  - Paper draws the Reject reason form alone in a panel, so where it goes in this tab once
-    "Reject…" is pressed is not decided, and the tab does not place it.
+  - Paper draws the Reject reason form alone in a panel. The maintainer decided where it
+    goes: "Reject…" swaps the verdict line for the form, Cancel swaps it back, and the report
+    stays above. `glass-panel-burst-report-rejecting` shows it, 380 by 738.5: the form's
+    words, field and buttons sit as in Paper's drawing of the form, within half a point.
+  - Kept from the verdict line, and not decided: the hairline above it stays above the form,
+    so the form does not read as the report's last lines.
   - The verdict line alone in a panel, as "Panel · Report, verdict states" draws each of the
     six, is shown by `glass-panel-burst-verdicts` and matches: 69 tall with buttons, 61 without.
     The form's own panel is there too, after the fourth verdict as in Paper, 380 by 158.
@@ -301,7 +306,8 @@ Settle each from the newer drawing (Screens and States over the Components sheet
   with a filter that matches nothing" has the filter on and no field. The maintainer decided
   the field shows in both.
 - The Reject reason form is drawn alone in a panel, with no report above it and no verdict line,
-  so where it goes in the Report tab is not drawn.
+  so where it goes in the Report tab is not drawn. The maintainer decided it: in the verdict
+  line's place.
 - TaskBlock has a code state that no screen uses: the shell's Details draws the same look from
   plain layers.
 - "3 finished" under the subagents is a plain text layer, though SidebarRow has a summary kind.
@@ -317,6 +323,9 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 What Paper leaves open or draws two ways, settled by the maintainer. Each is built as written
 here, also where it differs from a drawing.
 
+- Reject form placement: in a burst's Report tab the reject reason form takes the place of
+  the verdict line at the bottom. "Reject…" swaps the line for the form and Cancel swaps it
+  back; the report stays above. Paper draws the form only alone in a panel.
 - Filter field width: the Changes filter field stays as Paper draws it, as wide as the panel's
   lines, so the text in it starts in line with the text above and below it.
 - A filter that matches nothing: the filter field stays above the "No changed file matches"
@@ -692,7 +701,7 @@ One entry per Paper component, alphabetical.
   - States: waiting (Accept, Reject…); accepted (Reject…); rejected (none); none, no orchestrator
     (Accept, Reject…); you accepted (Reject…); you rejected (none).
   - Uses: AskButton.
-  - Not in Paper: what "Reject…" opens.
+  - "Reject…" opens the Reject reason form in the bar's place, as the maintainer decided.
 - [x] **VoiceButton**: bare microphone that toggles dictation.
   - States: rest, listening (filled capsule, text colour).
   - Built so far without: listening.

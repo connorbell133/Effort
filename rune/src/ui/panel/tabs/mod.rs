@@ -15,6 +15,6 @@ pub use changes::{ChangedFile, Changes, changes};
 pub use checkouts::{Checkouts, Lane, checkouts};
 pub use effort_details::{EffortDetails, effort_details};
 pub use notes::{Handoff, Notes, notes};
-pub use report::{Report, report};
+pub use report::{Rejecting, Report, report};
 pub use shell::{Shell, shell};
 pub use work::work;

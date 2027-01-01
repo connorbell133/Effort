@@ -17,6 +17,13 @@ pub enum Verdict {
     YouRejected,
 }
 
+/// The hairline between a burst's report and what is under it: the verdict, or the form that
+/// takes its place.
+pub fn verdict_rule(theme: &Theme) -> El {
+    el().px(tokens::PAD)
+        .child(el().h(1.0).w_full().fill(theme.line).a11y_hidden())
+}
+
 /// The verdict on a burst under a hairline, with the buttons that override it: Accept while
 /// nobody has judged, Reject… until it is rejected. `reason` shows only when rejected.
 pub fn verdict_bar(state: Verdict, reason: &str, accept: El, reject: El, theme: &Theme) -> El {
@@ -30,32 +37,25 @@ pub fn verdict_bar(state: Verdict, reason: &str, accept: El, reject: El, theme: 
     };
     let unjudged = matches!(state, Verdict::Waiting | Verdict::Unreviewed);
     let rejected = matches!(state, Verdict::Rejected | Verdict::YouRejected);
-    col()
-        .child(
-            el().px(tokens::PAD)
-                .child(el().h(1.0).w_full().fill(theme.line).a11y_hidden()),
-        )
-        .child(
-            row()
-                .min_h(tokens::ROW_H)
-                .px(tokens::PAD)
-                .pt(tokens::PAD)
-                .pb(tokens::TIGHT)
-                .gap(tokens::TIGHT)
-                .center_y()
-                .child(
-                    text(words)
-                        .font(tokens::MENU)
-                        .color(theme.body)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
-                )
-                .children(
-                    unjudged.then(|| controls::ask_button(accept, "Accept", Tone::Text, theme)),
-                )
-                .children(
-                    (!rejected).then(|| controls::ask_button(reject, "Reject…", Tone::Text, theme)),
-                ),
-        )
+    col().child(verdict_rule(theme)).child(
+        row()
+            .min_h(tokens::ROW_H)
+            .px(tokens::PAD)
+            .pt(tokens::PAD)
+            .pb(tokens::TIGHT)
+            .gap(tokens::TIGHT)
+            .center_y()
+            .child(
+                text(words)
+                    .font(tokens::MENU)
+                    .color(theme.body)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .wrap(),
+            )
+            .children(unjudged.then(|| controls::ask_button(accept, "Accept", Tone::Text, theme)))
+            .children(
+                (!rejected).then(|| controls::ask_button(reject, "Reject…", Tone::Text, theme)),
+            ),
+    )
 }
