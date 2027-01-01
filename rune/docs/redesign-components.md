@@ -65,7 +65,7 @@ These are on the Components, States or Screens pages as plain layers. Each needs
     replaces the verdict line or sits under the report. Paper draws it alone in a panel.
 - [x] **Changes filter field**: a file filter input with a clear button, inline above the list.
   It is as wide as the panel's lines, so its edges sit 12 outside the text above and below it,
-  as drawn.
+  as drawn. The maintainer decided it stays that way.
   - Not in Paper: the empty field (Rune shows the placeholder its caller gives), focus (the
     border thickens in the text colour, as the search field's does). The clear button is a
     22-point button over its 14-point icon; nothing moves.
@@ -309,6 +309,14 @@ Settle each from the newer drawing (Screens and States over the Components sheet
 - Paper lays each text out in a box a whole number of points wide, rounded up. Rune lays text
   out at its true width, so a text that follows another on a line (a tab, a fact after a dot, a
   text button) starts up to a point further left in Rune for each text before it.
+
+## Decided by the user
+
+What Paper leaves open or draws two ways, settled by the maintainer. Each is built as written
+here, also where it differs from a drawing.
+
+- Filter field width: the Changes filter field stays as Paper draws it, as wide as the panel's
+  lines, so the text in it starts in line with the text above and below it.
 
 ## Checked against Paper
 
