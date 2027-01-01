@@ -95,7 +95,10 @@ These are on the Components, States or Screens pages as plain layers. Each needs
   says what the effort is for. Drawn like a paragraph of the Handoff text, with 8 under it
   where the handoff's has 2: both are `ui/panel/panel_text.rs`.
 - [ ] **Decision line**: "You answered gift-cards", "Store credit now · 2:14 PM".
-- [ ] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary").
+- [x] **Queued group**: the "Queued 2" group in Checkouts ("After cart-summary"): a SectionHead
+  ("Queued" and how many), then a CheckoutLane per waiting checkout, its idle agent and, where
+  its uncommitted work would be, which checkout it waits for.
+  - Paper's head still says "5 checkouts" over three lanes and two queued ones.
 
 ## On-demand surfaces
 
@@ -247,7 +250,7 @@ Orchestrator panel:
   (2)" at its right, then a CheckoutLane per checkout, each agent a LaneAgent without its name.
   - The head's line is 18.5 tall in Rune and about 18.4 in Paper, which lines its two sizes of
     text up a quarter point apart; the lanes under it land within half a point.
-  - Not done: the "Queued 2" group, which is unticked.
+  - States: checkouts alone; with the Queued group under them.
   - Not in Paper: the finished checkouts that "Show finished (2)" shows, and an effort with no
     checkouts.
 - [x] **Orchestrator Work**: a WorkRow for the effort's ticket, then one per pull request.
@@ -362,11 +365,12 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Changes filter field | States, "Panel · Changes, filter and more menu", "Filter open", the field's box, its text and its clear mark at the same place | glass-panel |
 | Burst Details | States, "Panel · Details, working burst" (380 by 524.5, every line within half a point), "Panel · Details, merge waiting" (380 by 336) and "Panel · Details, merged" (380 by 302), both to the point | glass-panel-burst-details, glass-panel-burst-details-merge-waiting, glass-panel-burst-details-merged |
 | Burst Changes | States, "Panel · Changes", 380 by 427, every line at the same height; "Panel · other states", "Changes with a filter that matches nothing", 380 by 210; "Panel · Changes, filter and more menu", "Filter open", 380 by 229, and "More menu open", 380 by 267, all to the point | glass-panel-burst-changes, glass-panel-burst-changes-no-match, glass-panel-burst-changes-filter, glass-panel-burst-changes-more |
-| Changes more menu | States, "Panel · Changes, filter and more menu", "More menu open", 200 by 117, 78 under the panel's top and 16 in from its right edge, to the point | glass-panel-burst-changes-more, glass-panel |
+| Changes more menu | States, "Panel · Changes, filter and more menu", "More menu open", 200 by 117, 78 under the panel's top and 16 in from its right edge, to the point | glass-panel-burst-changes-more, glass-overlays |
 | Burst Report | States, "Panel · Report", 380 by 648.5, every line within half a point | glass-panel-burst-report |
 | Shell Details | States, "Panel · other states", "Details for a shell", 380 by 281, every line to the point | glass-panel-shell-details |
 | Orchestrator Details | States, "Panel · orchestrator tabs", "Right panel · Details, the orchestrator's own block", 380 by 320.5, every line within half a point | glass-panel-effort-details |
 | Orchestrator Checkouts | States, "Panel · orchestrator tabs", "Right panel · Checkouts", 380 by 252.5, every line within half a point | glass-panel-effort-checkouts |
+| Queued group | States, "Panel · orchestrator tabs", "Right panel · Checkouts, with a queue", 380 by 287, every line to the point | glass-panel-effort-checkouts-queued |
 | Orchestrator Notes | States, "Panel · orchestrator tabs", "Right panel · Notes and handoff", 380 by 305, every line within half a point | glass-panel-effort-notes |
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 

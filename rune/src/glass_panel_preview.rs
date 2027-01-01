@@ -53,6 +53,8 @@ pub enum Scene {
     EffortDetails,
     /// "Panel · orchestrator tabs", "Right panel · Checkouts".
     EffortCheckouts,
+    /// "Panel · orchestrator tabs", "Right panel · Checkouts, with a queue".
+    EffortCheckoutsQueued,
     /// "Panel · orchestrator tabs", "Right panel · Work".
     EffortWork,
     /// "Panel · orchestrator tabs", "Right panel · Notes and handoff".
@@ -384,8 +386,55 @@ fn lane<'a>(
     }
 }
 
-fn effort_checkouts(theme: &Theme) -> Vec<El> {
-    use PixelStatus::{Asks, Running, Unseen};
+/// An effort's checkouts. `queue`: Paper's drawing with two more waiting under "Queued", which
+/// leaves two of the five lanes out.
+fn effort_checkouts(queue: bool, theme: &Theme) -> Vec<El> {
+    use PixelStatus::{Asks, Idle, Running, Unseen};
+    let mut lanes = vec![
+        lane("main", &[], None, None, None),
+        lane("checkout-redesign", &[Asks], None, None, None),
+        lane(
+            "cart-summary",
+            &[Running],
+            None,
+            Some("3 uncommitted"),
+            Some((PullRequest::Open, "#131")),
+        ),
+        lane(
+            "gift-cards",
+            &[Asks, Running],
+            Some("Two writers"),
+            Some("7 uncommitted"),
+            None,
+        ),
+        lane(
+            "payment-form",
+            &[Unseen],
+            None,
+            None,
+            Some((PullRequest::Ready, "#126")),
+        ),
+    ];
+    let mut queued = vec![];
+    if queue {
+        lanes.retain(|lane| !["checkout-redesign", "gift-cards"].contains(&lane.lane.branch));
+        queued = vec![
+            lane(
+                "totals-rounding",
+                &[Idle],
+                None,
+                Some("After cart-summary"),
+                None,
+            ),
+            lane(
+                "confirmation-page",
+                &[Idle],
+                None,
+                Some("After totals-rounding"),
+                None,
+            ),
+        ];
+    }
     tabs::checkouts(
         Checkouts {
             count: "5 checkouts",
@@ -394,31 +443,8 @@ fn effort_checkouts(theme: &Theme) -> Vec<El> {
                 button("show-finished", "Show finished checkouts"),
                 "Show finished (2)",
             )),
-            lanes: vec![
-                lane("main", &[], None, None, None),
-                lane("checkout-redesign", &[Asks], None, None, None),
-                lane(
-                    "cart-summary",
-                    &[Running],
-                    None,
-                    Some("3 uncommitted"),
-                    Some((PullRequest::Open, "#131")),
-                ),
-                lane(
-                    "gift-cards",
-                    &[Asks, Running],
-                    Some("Two writers"),
-                    Some("7 uncommitted"),
-                    None,
-                ),
-                lane(
-                    "payment-form",
-                    &[Unseen],
-                    None,
-                    None,
-                    Some((PullRequest::Ready, "#126")),
-                ),
-            ],
+            lanes,
+            queued,
         },
         theme,
     )
@@ -718,7 +744,14 @@ pub fn view(scene: Scene, fields: &Fields, cx: &mut Cx<Shell>) -> El {
             burst_changes_no_match(&theme),
         ),
         Scene::EffortDetails => (effort_tabs("Details", &theme), effort_details(&theme)),
-        Scene::EffortCheckouts => (effort_tabs("Checkouts", &theme), effort_checkouts(&theme)),
+        Scene::EffortCheckouts => (
+            effort_tabs("Checkouts", &theme),
+            effort_checkouts(false, &theme),
+        ),
+        Scene::EffortCheckoutsQueued => (
+            effort_tabs("Checkouts", &theme),
+            effort_checkouts(true, &theme),
+        ),
         Scene::EffortWork => (effort_tabs("Work", &theme), effort_work(&theme)),
         Scene::EffortNotes => (effort_tabs("Notes", &theme), effort_notes(fields, &theme)),
     };
@@ -817,6 +850,7 @@ mod tests {
             (Scene::ShellDetails, 281.0),
             (Scene::EffortDetails, 320.5),
             (Scene::EffortCheckouts, 252.5),
+            (Scene::EffortCheckoutsQueued, 287.0),
             (Scene::EffortWork, 292.0),
             (Scene::EffortNotes, 305.0),
         ] {

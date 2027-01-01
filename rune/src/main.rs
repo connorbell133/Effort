@@ -479,6 +479,11 @@ fn shell() -> AppSpec<Shell> {
                     glass_panel_preview::Scene::EffortWork,
                 ))
             }),
+            ("glass-panel-effort-checkouts-queued", |s| {
+                s.glass = Some(glass_preview::Preview::panel(
+                    glass_panel_preview::Scene::EffortCheckoutsQueued,
+                ))
+            }),
             ("glass-panel-effort-notes", |s| {
                 s.glass = Some(glass_preview::Preview::panel(
                     glass_panel_preview::Scene::EffortNotes,
