@@ -264,7 +264,7 @@ pub fn on_key(s: &mut Shell, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ if event.is_command('0') => s.zoom_to(0.0),
         // `patchNavigation`: Page Up and Page Down move between hunks.
         Key::PageUp | Key::PageDown if event.mods == Mods::default() => {
-            crate::changes::page_hunk(event.key == Key::PageDown, tx)
+            crate::changes::page_hunk(s, event.key == Key::PageDown, tx)
         }
         // The sidebar's arrow keys move between rows, so its chevrons are not in their order:
         // Left and Right on a session's row close and open its folder.
