@@ -100,9 +100,12 @@ Everything that shows only after a press, hover or keystroke, with its contents 
     name; the arrow keys move between items.
   - Differs: Paper lets "marketing-site" run whole into the gap before "2 need you"; Rune cuts
     it to "marketing-…" to keep the gap.
-- [ ] **Usage popover**, from the footer ring: "Usage" and "Choose what shows here"; then one
+- [x] **Usage popover**, from the footer ring: "Usage" and "Choose what shows here"; then one
   block per provider with its plan and rows: Claude (5-hour, Weekly), Codex (5-hour, Weekly),
   Vercel AI Gateway, pay as you go ("This month" against a budget, then a line per model).
+  It sits 8 right of the sidebar's edge, their bottoms in line.
+  - Not in Paper, kept from Rune: Escape, a press outside or the ring again closes it and focus
+    goes back to the ring.
 - [ ] **Changes more menu**: "Expand all files", "Wrap long lines" (check mark), divider, "Split
   view".
 - [ ] **Slash menu**, above the composer while typing "/": a command and what it does per row.
@@ -233,6 +236,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Project picker rows | Components · sidebar, "Menus", project picker | glass-overlays |
 | Filter menu | States, "Sidebar · in use", "Filter menu, beside the sidebar", place and size to the point | glass-sidebar-filter |
 | Project picker | Components · sidebar, "Menus", project picker, 190 by 195 (not drawn in place) | glass-sidebar-project |
+| Usage popover | States, "Sidebar · usage popover", place and size to the point | glass-sidebar-usage |
 | Burst and Team lead row menu | Components · sidebar, "Menus", 190 by 74 (not drawn in place) | glass-sidebar-row-menu |
 | Effort row menu | States, "Panel · orchestrator tabs", "Sidebar · effort row menu", 220 by 177 (not drawn in place) | glass-sidebar-effort-menu |
 | MenuCaption | Old: components, "View menu example" (its only drawing) | glass-overlays |

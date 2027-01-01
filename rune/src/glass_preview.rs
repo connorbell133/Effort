@@ -10,7 +10,7 @@ use crate::ui::marks::{PixelKind, PixelStatus, PullRequest};
 use crate::ui::menus::{self, Item};
 use crate::ui::sidebar::{self, Fold, RowKind, Sidebar, SidebarRow, SidebarRowParts};
 use crate::ui::tokens::{self, Theme};
-use crate::ui::{controls, surface};
+use crate::ui::{controls, popovers, surface};
 
 /// What is open over the sidebar.
 #[derive(Clone, Copy, PartialEq)]
@@ -21,6 +21,8 @@ pub enum Overlay {
     Filter,
     /// The project picker, from the project's name.
     Project,
+    /// The usage popover, from the footer's ring.
+    Usage,
 }
 
 /// What the person has done in the preview.
@@ -438,6 +440,71 @@ fn project_menu(theme: &Theme) -> El {
     )
 }
 
+const USAGE: &str = "glass-usage";
+
+/// The usage popover, where Paper's "Sidebar · usage popover" draws it: beside the sidebar, a
+/// gap from its edge, their bottoms in line. None until the sidebar is laid out.
+fn usage_popover(cx: &Cx<Shell>, theme: &Theme) -> Option<El> {
+    let row = |label: &str, note: &str, value: &str, share: f32, low: bool| {
+        popovers::usage_row(label, note, value, share, low, theme)
+    };
+    Some(popovers::usage_popover(
+        pane("glass-usage-popup", "dialog", "Usage", USAGE)
+            .anchored_rect(
+                cx.window_layout("sidebar")?,
+                Side::Right,
+                Align::End,
+                tokens::GAP,
+            )
+            // Not rounded to whole points: it is a half point taller than whole, and Paper keeps
+            // its bottom on the sidebar's.
+            .anchored_scope(USAGE),
+        button(
+            "glass-usage-choose".into(),
+            "Choose what shows here".into(),
+            "Chooses the plans and gateways shown. Not connected in this preview.".into(),
+        )
+        .on_press(on(|_| {})),
+        vec![
+            popovers::usage_provider(
+                Some("claude"),
+                "Claude",
+                "Max plan",
+                false,
+                vec![
+                    row("5-hour", "Resets 5:10 PM", "29% used", 0.29, false),
+                    row("Weekly", "Resets Sat 5:00 AM", "82% used", 0.82, true),
+                ],
+                theme,
+            ),
+            popovers::usage_provider(
+                Some("codex"),
+                "Codex",
+                "Plus plan",
+                true,
+                vec![
+                    row("5-hour", "Resets 6:40 PM", "12% used", 0.12, false),
+                    row("Weekly", "Resets Mon 9:00 AM", "46% used", 0.46, false),
+                ],
+                theme,
+            ),
+            popovers::usage_provider(
+                None,
+                "Vercel AI Gateway",
+                "Pay as you go",
+                true,
+                vec![
+                    row("This month", "of $50 budget", "$14.20", 0.28, false),
+                    row("deepseek-chat", "", "$9.80", 0.0, false),
+                    row("deepseek-reasoner", "", "$4.40", 0.0, false),
+                ],
+                theme,
+            ),
+        ],
+        theme,
+    ))
+}
+
 /// Paper's menu width, on the sidebar sheet and every screen.
 const MENU_W: f32 = 190.0;
 
@@ -820,15 +887,17 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
             .on_press(on(|_| {})),
         ),
         Some(sidebar::Usage {
-            button: button(
-                "glass-usage".into(),
-                "Usage".into(),
-                "Shows how much of each plan's limit is used. Not connected in this preview."
-                    .into(),
-            )
-            .on_press(on(|_| {})),
+            button: opener(
+                p,
+                Overlay::Usage,
+                button(
+                    USAGE.into(),
+                    "Usage".into(),
+                    "Shows how much of each plan's limit is used.".into(),
+                ),
+            ),
             low: true,
-            open: false,
+            open: p.overlay == Some(Overlay::Usage),
         }),
         button(
             "glass-settings".into(),
@@ -880,6 +949,7 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
             Overlay::RowMenu(name) => Some(row_menu(name, &theme)),
             Overlay::Filter => filter_menu(p, cx, &theme),
             Overlay::Project => Some(project_menu(&theme)),
+            Overlay::Usage => usage_popover(cx, &theme),
         }))
 }
 
@@ -934,6 +1004,21 @@ mod tests {
         assert!(drawn(&rt, "glass-menu:Archive effort…"), "an effort's menu");
         click(&mut rt, "glass-menu:Doctor");
         assert!(!drawn(&rt, "glass-row-menu-popup"), "picking closes it");
+    }
+
+    /// Paper's "Sidebar · usage popover": 8 right of the sidebar, their bottoms in line.
+    #[test]
+    fn the_usage_ring_opens_the_usage_popover_beside_the_sidebar() {
+        opens_and_closes("glass-usage", "glass-usage-popup");
+        let mut rt = preview();
+        click(&mut rt, "glass-usage");
+        let (popover, sidebar) = (rect(&rt, "glass-usage-popup"), rect(&rt, "sidebar"));
+        assert_eq!(popover[0], sidebar[0] + sidebar[2] + 8.0);
+        assert_eq!(popover[1] + popover[3], sidebar[1] + sidebar[3]);
+        // One at a time: the project picker takes the popover's place.
+        press(&mut rt, Key::Escape);
+        click(&mut rt, "glass-project");
+        assert!(drawn(&rt, "glass-project-popup") && !drawn(&rt, "glass-usage-popup"));
     }
 
     #[test]
