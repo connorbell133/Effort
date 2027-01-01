@@ -210,6 +210,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | ZoneLabel | Components · sidebar, "Controls and menus", both zone labels at the same offsets | glass-rows |
 | HealthLine | States, "Panel and chat · where the dashboard's parts went", sidebar health line | glass-rows |
 | FooterBar | Components · sidebar, "Footer bar"; low ring on Screens, "Sidebar alone" | glass-rows |
+| GlassSidebar | Screens, "Sidebar alone", same sample data, same height and every line at the same offset | glass-sidebar |
 | UsageRow | States, "Sidebar · usage popover" | glass-overlays |
 | UsageProvider | States, "Sidebar · usage popover" | glass-overlays |
 | UsagePopover | States, "Sidebar · usage popover", sizes to the point | glass-overlays |
@@ -304,13 +305,13 @@ One entry per Paper component, alphabetical.
   - On demand: the ring opens the UsagePopover.
 - [ ] **GlassPanel**: the right panel's glass shell.
   - States: framed or unframed.
-- [~] **GlassSidebar**: the whole left sidebar.
+- [x] **GlassSidebar**: the whole left sidebar.
   - States: framed or unframed; summary shown or hidden; amber "another project needs you" dot
     shown or hidden.
   - Uses: SearchField, SidebarRow, ZoneLabel, SetupGuide, FooterBar, HealthLine. Icons: collapse
     sidebar, chevron down, wordmark.
   - On demand: the project chevron opens the project menu.
-  - Built so far without: the collapse button, unframed.
+  - Unframed is built but not compared yet: Paper draws it only inside the Window.
 - [x] **HealthLine**: a failure strip above the sidebar footer.
   - States: with or without the action.
 - [x] **HoverCard**: a detail card for a block.

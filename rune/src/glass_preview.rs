@@ -34,7 +34,7 @@ impl Default for Preview {
             selected: "cart-summary",
             fold: Fold::None,
             top_level: false,
-            stopped: true,
+            stopped: false,
             search: TextEdit::default(),
             reply: TextEdit::default(),
             replying: false,
@@ -83,17 +83,18 @@ struct Effort {
 const LEAD: Effort = Effort {
     row: Sample {
         kind: RowKind::Lead,
-        status: PixelStatus::Waiting,
+        harness: Some("claude"),
         ..burst("Team lead")
     },
     closed_note: None,
     bursts: &[
         Sample {
             pull_request: Some(PullRequest::Open),
+            harness: Some("codex"),
             ..burst("dependency-bump")
         },
         Sample {
-            status: PixelStatus::Unseen,
+            harness: Some("claude"),
             ..burst("flaky-tests")
         },
     ],
@@ -106,22 +107,23 @@ const EFFORTS: &[Effort] = &[
         row: Sample {
             kind: RowKind::Effort,
             status: PixelStatus::Asks,
+            harness: Some("claude"),
             ..burst("Checkout redesign")
         },
-        closed_note: Some("gift-cards is asking"),
+        closed_note: Some("cart-summary is asking"),
         bursts: &[
             Sample {
                 status: PixelStatus::Asks,
                 harness: Some("claude"),
-                ask: Some("Refund to store credit now, or wait for the payments API?"),
-                ..burst("gift-cards")
+                ask: Some("Keep the old tax rounding, or switch to per-line?"),
+                ..burst("cart-summary")
             },
             Sample {
                 status: PixelStatus::Asks,
                 note: Some("Ready to merge"),
                 pull_request: Some(PullRequest::Ready),
                 harness: Some("claude"),
-                ..burst("payment-form")
+                ..burst("gift-cards")
             },
             Sample {
                 status: PixelStatus::Failed,
@@ -133,31 +135,53 @@ const EFFORTS: &[Effort] = &[
             Sample {
                 pull_request: Some(PullRequest::Open),
                 harness: Some("claude"),
-                ..burst("cart-summary")
+                ..burst("payment-form")
             },
             Sample {
-                owner: Some("gift-cards"),
                 harness: Some("codex"),
-                ..burst("gift-cards-tests")
+                ..burst("cart-summary-tests")
             },
         ],
-        finished: &[Sample {
-            status: PixelStatus::Idle,
-            pull_request: Some(PullRequest::Merged),
-            harness: Some("claude"),
-            ..burst("order-emails")
-        }],
+        finished: &[
+            Sample {
+                status: PixelStatus::Idle,
+                pull_request: Some(PullRequest::Merged),
+                harness: Some("claude"),
+                ..burst("address-lookup")
+            },
+            Sample {
+                status: PixelStatus::Idle,
+                pull_request: Some(PullRequest::Merged),
+                harness: Some("claude"),
+                ..burst("order-emails")
+            },
+            Sample {
+                status: PixelStatus::Idle,
+                harness: Some("codex"),
+                ..burst("tax-table")
+            },
+            Sample {
+                status: PixelStatus::Idle,
+                harness: Some("claude"),
+                ..burst("shipping-rates")
+            },
+        ],
         shells: &[
             Sample {
                 kind: RowKind::Shell,
-                owner: Some("cart-summary"),
                 port: Some(":5173"),
-                ..burst("pnpm dev")
+                ..burst("dev-server")
+            },
+            Sample {
+                kind: RowKind::Shell,
+                status: PixelStatus::Idle,
+                ..burst("zsh")
             },
             Sample {
                 kind: RowKind::Shell,
                 status: PixelStatus::Failed,
-                ..burst("pnpm test --watch")
+                note: Some("Exited with code 1"),
+                ..burst("storybook")
             },
         ],
     },
@@ -165,6 +189,7 @@ const EFFORTS: &[Effort] = &[
         row: Sample {
             kind: RowKind::Effort,
             status: PixelStatus::Asks,
+            harness: Some("claude"),
             ..burst("Onboarding emails")
         },
         closed_note: Some("Ship behind a flag, or wait?"),
@@ -175,6 +200,19 @@ const EFFORTS: &[Effort] = &[
     Effort {
         row: Sample {
             kind: RowKind::Effort,
+            status: PixelStatus::Asks,
+            harness: Some("claude"),
+            ..burst("Pricing page")
+        },
+        closed_note: Some("hero-copy is ready to merge"),
+        bursts: &[burst("hero-copy")],
+        finished: &[],
+        shells: &[],
+    },
+    Effort {
+        row: Sample {
+            kind: RowKind::Effort,
+            harness: Some("codex"),
             ..burst("Mobile nav")
         },
         closed_note: None,
@@ -189,6 +227,7 @@ const EFFORTS: &[Effort] = &[
         row: Sample {
             kind: RowKind::Effort,
             status: PixelStatus::Idle,
+            harness: Some("claude"),
             ..burst("Search filters")
         },
         closed_note: None,
@@ -560,8 +599,15 @@ pub fn view(p: &Preview, cx: &mut Cx<Shell>) -> El {
                             "Chooses another project. Not connected in this preview.".into(),
                         )
                         .on_press(on(|_| {})),
-                        elsewhere: true,
-                        summary: Some("4 need you  ·  1 failed"),
+                        collapse: button(
+                            "glass-collapse".into(),
+                            "Hide the sidebar".into(),
+                            "Hides the sidebar. Not connected in this preview.".into(),
+                        )
+                        .on_press(on(|_| {})),
+                        framed: true,
+                        elsewhere: false,
+                        summary: Some("4 need you · 1 failed"),
                         search,
                         tree: tree(p, &theme),
                         footer,
