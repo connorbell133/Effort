@@ -307,6 +307,50 @@ fn activity_steps(theme: &Theme) -> El {
     )
 }
 
+/// The three answers Paper's pinned question holds.
+fn answers(theme: &Theme) -> Vec<El> {
+    let answer = |shortcut: &str, label: &str, note: &str, picked| {
+        chat::answer_row(
+            button(&format!("g-answer-{shortcut}"), label),
+            shortcut,
+            label,
+            note,
+            picked,
+            theme,
+        )
+    };
+    vec![
+        answer("1", "Run it", "This once", true),
+        answer(
+            "2",
+            "Always run git rebase",
+            "Stops asking in this effort",
+            false,
+        ),
+        answer(
+            "Esc",
+            "Don't run",
+            "The orchestrator is told and carries on",
+            false,
+        ),
+    ]
+}
+
+fn pinned_question(theme: &Theme) -> El {
+    group(
+        "Pinned question and answer rows",
+        "Stays above the composer until answered. The amber edge is the screen's one coloured thing.",
+        vec![
+            col()
+                .key("g-chat-answers")
+                .mx(tokens::PAD)
+                .gap(2.0)
+                .children(answers(theme)),
+        ],
+        theme,
+    )
+}
+
 fn event_rows(theme: &Theme) -> El {
     let line = |at: u8, status, name: &str, event: &str, note: &str, link: &'static str, time| {
         chat::event_row(
@@ -415,7 +459,7 @@ pub fn page(_g: &Gallery, theme: &Theme) -> Vec<El> {
                         event_rows(theme),
                         activity_steps(theme),
                     ]))
-                    .child(column(vec![state_lines(theme)])),
+                    .child(column(vec![state_lines(theme), pinned_question(theme)])),
             ),
     ]
 }

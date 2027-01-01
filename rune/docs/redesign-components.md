@@ -378,6 +378,7 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | Orchestrator Work | States, "Panel · orchestrator tabs", "Right panel · Work", 380 by 292, every line within half a point | glass-panel-effort-work |
 | StateLine | Components · chat, "State line", all five lines at the same height, 619 by 212.5 | glass-chat |
 | EventRow | Components · chat, "Event row", all five rows at the same height, 619 by 232.5 | glass-chat |
+| AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
 
 ## Components
@@ -395,8 +396,9 @@ One entry per Paper component, alphabetical.
     that does not fold.
 - [ ] **AgentText**: the agent's message as plain text, no bubble. One state.
   - Not in Paper: markdown (headings, lists, links, tables). Rune's current rendering stays.
-- [ ] **AnswerRow**: one selectable answer with its key, label and note.
+- [x] **AnswerRow**: one selectable answer with its key, label and note.
   - States: rest, picked; note present or absent.
+  - Not in Paper: a row that is not picked takes the hover fill under the pointer.
 - [x] **AskButton**: small answer or action button.
   - States: tone primary, secondary, text, needs, finished, failed.
 - [x] **AskCard**: sidebar card for a block that is asking.
