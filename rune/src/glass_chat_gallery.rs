@@ -11,6 +11,7 @@ use crate::ui::chat::{
     Stepper,
 };
 use crate::ui::marks::{PixelKind, PixelStatus};
+use crate::ui::menus::{self, Item};
 use crate::ui::panel::{self, Change};
 use crate::ui::surface;
 use crate::ui::tokens::{self, Theme};
@@ -594,6 +595,8 @@ fn stepped_question(theme: &Theme) -> El {
 pub(crate) enum Draft {
     Empty,
     Typed,
+    Slash,
+    Mention,
 }
 
 /// A sample composer's words. The default is Paper's: an idle, empty box on Claude.
@@ -635,6 +638,8 @@ pub(crate) fn message_box(g: &Gallery, key: &str, says: MessageBox, theme: &Them
     let (edit, pick): (_, fn(&mut Gallery) -> &mut rune::TextEdit) = match says.draft {
         Draft::Empty => (&g.message, |g| &mut g.message),
         Draft::Typed => (&g.draft, |g| &mut g.draft),
+        Draft::Slash => (&g.slash, |g| &mut g.slash),
+        Draft::Mention => (&g.mention, |g| &mut g.mention),
     };
     chat::composer(
         Composer {
@@ -933,6 +938,59 @@ fn narrow_top_bars(theme: &Theme) -> Vec<El> {
     ]
 }
 
+/// A sample menu's pane and its rows, `(label, note)`, the first lit.
+fn menu_parts(key: &str, name: &str, rows: &[(&str, &str)], theme: &Theme) -> (El, Vec<El>) {
+    let items = rows.iter().enumerate().map(|(at, (label, note))| {
+        menus::menu_item(
+            button(&format!("g-menu-{key}-{at}"), label).role("menuitem"),
+            Item {
+                label,
+                note,
+                code: true,
+                lit: at == 0,
+                ..Item::default()
+            },
+            theme,
+        )
+    });
+    let pane = col()
+        .key(format!("g-menu-{key}"))
+        .role("menu")
+        .label(name.to_owned());
+    (pane, items.collect())
+}
+
+/// A menu above the composer on sample rows.
+pub(crate) fn typed_menu(key: &str, name: &str, rows: &[(&str, &str)], theme: &Theme) -> El {
+    let (pane, items) = menu_parts(key, name, rows, theme);
+    chat::composer_menu(pane, items, theme)
+}
+
+pub(crate) const COMMANDS: [(&str, &str); 3] = [
+    ("/compact", "Shorten the context so far"),
+    ("/effort-status", "Report where this burst stands"),
+    (
+        "/effort-review",
+        "Review the changes before the pull request",
+    ),
+];
+pub(crate) const FILES: [(&str, &str); 3] = [
+    ("totals.ts", "src/checkout"),
+    ("totals.test.ts", "src/checkout"),
+    ("TotalsRow.tsx", "src/checkout/components"),
+];
+
+/// The sheet's "Menu" group: the plain menu, 340 wide, with the slash menu's first two rows.
+fn menu_group(theme: &Theme) -> El {
+    let (pane, items) = menu_parts("sheet", "Commands", &COMMANDS[..2], theme);
+    group(
+        "Menu",
+        "Slash commands and files, above the composer. The same menu as the sidebar.",
+        vec![menus::menu(pane.self_start(), 340.0, items, theme)],
+        theme,
+    )
+}
+
 /// The feet the States page draws on "Chat · turns, questions and menus".
 fn feet(g: &Gallery, theme: &Theme) -> Vec<El> {
     vec![
@@ -994,6 +1052,42 @@ fn feet(g: &Gallery, theme: &Theme) -> Vec<El> {
                     MessageBox {
                         placeholder: "Message cart-summary…",
                         reason: "You can send again once the engine is running.",
+                        ..MessageBox::default()
+                    },
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        foot(
+            "foot-slash",
+            "Slash menu above the composer (example 7)",
+            vec![
+                typed_menu("slash", "Commands", &COMMANDS, theme),
+                message_box(
+                    g,
+                    "slash",
+                    MessageBox {
+                        draft: Draft::Slash,
+                        sending: Sending::Ready,
+                        ..MessageBox::default()
+                    },
+                    theme,
+                ),
+            ],
+            theme,
+        ),
+        foot(
+            "foot-files",
+            "@ menu above the composer (example 8)",
+            vec![
+                typed_menu("files", "Files", &FILES, theme),
+                message_box(
+                    g,
+                    "files",
+                    MessageBox {
+                        draft: Draft::Mention,
+                        sending: Sending::Ready,
                         ..MessageBox::default()
                     },
                     theme,
@@ -1072,6 +1166,7 @@ pub fn page(g: &Gallery, theme: &Theme) -> Vec<El> {
                             composers(g, theme),
                             top_bars(theme),
                             notices(theme),
+                            menu_group(theme),
                         ]
                         .into_iter()
                         .chain(narrow_top_bars(theme))

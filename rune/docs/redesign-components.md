@@ -136,8 +136,12 @@ Everything that shows only after a press, hover or keystroke, with its contents 
   view". A Menu 200 wide, a point under the more button and 16 in from the panel's right edge.
   - Not in Paper: what each item does, and how the menu closes. Rune's other menus close on
     Escape, a press outside or the button again.
-- [ ] **Slash menu**, above the composer while typing "/": a command and what it does per row.
-- [ ] **@ menu**, above the composer: a file name and its folder per row.
+- [x] **Slash menu**, above the composer while typing "/": a command and what it does per row.
+- [x] **@ menu**, above the composer: a file name and its folder per row.
+  - Both are the Menu, 340 wide, 8 above the composer and at its left edge, the first row lit.
+    In a 380-wide chat the menu is 2 wider than the composer, as drawn.
+  - Not in Paper: more rows than fit, no match, and how either closes. Rune's current
+    behaviour stays for each.
 - [x] **Pinned question** (AskPin), above the composer while a block waits, with arrows when
   several wait.
 - **Reject reason form**, in the panel after "Reject…": ticked above, under "Drawn in Paper
@@ -388,6 +392,8 @@ tick has no row or a row has no tick, so an item cannot be called done without t
 | UserBubble | Components · chat, "Agent text and user bubble", both bubbles, the tile and the not-sent line at the same place, 619 by 380.5 | glass-chat |
 | AgentText | Components · chat, "Agent text and user bubble", the line at the same place | glass-chat |
 | AskPin | Components · chat, "Pinned question and answer rows", 619 by 276.5, every line to the point; with its stepper and joined to the composer on States, "Chat · turns, questions and menus", example 4 | glass-chat |
+| Slash menu | Components · chat, "Menu", 619 by 124.5; States, "Chat · turns, questions and menus", example 7, 378 by 224, each row within a point | glass-chat |
+| @ menu | States, "Chat · turns, questions and menus", example 8, 378 by 224, each row within a point | glass-chat |
 | Pinned question | States, "Chat · turns, questions and menus", example 4: the pin 338 by 208, 12 under the timeline, stepper within half a point | glass-chat |
 | AnswerRow | Components · chat, "Pinned question and answer rows", the pin's three rows at the same place and 32 apart | glass-chat |
 | ActivityRow | Components · chat, "Activity row", every row at the same height; live, thinking and line counts on States, "Chat · turns, questions and menus", example 2, 378 by 226, each row within two points across | glass-chat |
